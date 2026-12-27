@@ -1,4 +1,4 @@
-<h1 align="center">Haxo</h1>
+<p align="center"><img src="docs/assets/logo-banner.svg" alt="haxo — a terminal coding agent" width="560"></p>
 
 <p align="center"><strong>A terminal coding agent with per-project model selection and resumable sessions.</strong></p>
 
@@ -74,3 +74,12 @@ Haxo runs with your user permissions. Review [tool permissions](docs/permissions
 | **Working on Haxo** | [Architecture](docs/architecture.md) · [Decisions](docs/decisions/README.md) · [Session format](docs/session-format.md) · [Testing](docs/development/testing.md) |
 
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Report a vulnerability](SECURITY.md) · [MIT license](LICENSE)
+
+## Credits
+
+Haxo is its own codebase, but its design leans on ideas from agents we respect:
+
+- [Pi](https://pi.dev) by Mario Zechner — the bar for a minimal CLI and an honest, readable agent site.
+- [oh-my-pi](https://github.com/can1357/oh-my-pi) — the searchable provider picker and model registry patterns.
+- [OpenCode](https://github.com/anomalyco/opencode) — the action-first approval review and the Ollama discovery approach.
+- [Vercel AI SDK](https://ai-sdk.dev) — the provider layer haxo is built on.
