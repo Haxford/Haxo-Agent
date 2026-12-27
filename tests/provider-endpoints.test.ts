@@ -311,7 +311,7 @@ describe("verifyProviderKey: the request on the wire", () => {
 describe("provider attribution", () => {
   test("openrouter is attributed by HTTP-Referer and X-Title", () => {
     expect(attributionHeaders("openrouter")).toEqual({
-      "HTTP-Referer": "https://haxo.dev/haxo-agent",
+      "HTTP-Referer": "https://haxo.haxford.dev",
       "X-Title": "Haxo-Agent",
     })
   })

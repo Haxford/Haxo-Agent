@@ -20,7 +20,7 @@
 export const APP_NAME = "Haxo-Agent"
 
 /** Where a provider (or a curious human) can find out what this is. */
-export const APP_URL = "https://haxo.dev/haxo-agent"
+export const APP_URL = "https://haxo.haxford.dev"
 
 /**
  * The released version.
@@ -30,7 +30,7 @@ export const APP_URL = "https://haxo.dev/haxo-agent"
  */
 export const APP_VERSION = "0.2.0"
 
-/** `Haxo-Agent/0.2.0 (+https://haxo.dev/haxo-agent)` */
+/** `Haxo-Agent/0.2.0 (+https://haxo.haxford.dev)` */
 export const USER_AGENT = `${APP_NAME}/${APP_VERSION} (+${APP_URL})`
 
 /** The attribution pair OpenRouter surfaces on the account's usage page. */
