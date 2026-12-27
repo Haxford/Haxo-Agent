@@ -86,21 +86,3 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: true
 
-  # Tokenless: npm trusted publishing authenticates with this workflow's
-  # OIDC token (each package's Trusted Publisher must point at
-  # Haxford/Haxo-Agent + release.yml on npmjs.com). No secret exists to leak
-  # and every npm artifact carries signed provenance.
-  publish-npm:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: release
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org/
-      - name: publish platform + meta packages
-        run: bash npm/publish.sh
