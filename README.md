@@ -68,6 +68,7 @@ Haxo runs with your user permissions. Review [tool permissions](docs/permissions
 
 | | |
 | --- | --- |
+| **Getting started** | [Quickstart](docs/quickstart.md) |
 | **Using Haxo** | [CLI and keyboard](docs/usage.md) · [Commands](docs/commands.md) · [Sessions](docs/sessions.md) · [Troubleshooting](docs/troubleshooting.md) |
 | **Setting up a project** | [Providers](docs/providers.md) · [Configuration](docs/configuration.md) · [Tools](docs/tools.md) · [Skills and extensions](docs/extending.md) |
 | **Working on Haxo** | [Architecture](docs/architecture.md) · [Decisions](docs/decisions/README.md) · [Session format](docs/session-format.md) · [Testing](docs/development/testing.md) |
