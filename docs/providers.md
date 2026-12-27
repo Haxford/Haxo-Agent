@@ -97,14 +97,14 @@ When enabled, verification accepts a successful response and reports authenticat
 Every outbound request identifies this client. OpenRouter reads `HTTP-Referer` and `X-Title`, which drive the per-app attribution on your OpenRouter dashboard:
 
 ```
-HTTP-Referer: https://haxo.dev/haxo-agent
+HTTP-Referer: https://haxo.haxford.dev
 X-Title: Haxo-Agent
 ```
 
 Every other provider gets a conventional `User-Agent` instead:
 
 ```
-User-Agent: Haxo-Agent/0.1.1 (+https://haxo.dev/haxo-agent)
+User-Agent: Haxo-Agent/0.2.0 (+https://haxo.haxford.dev)
 ```
 
 The client name, URL and version come from `src/providers/attribution.ts`. The version matches `package.json` and the terminal banner.
