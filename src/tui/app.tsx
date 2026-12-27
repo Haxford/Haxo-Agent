@@ -6,7 +6,7 @@ import type { Message } from "../types/message.ts"
 import type { SessionInfo } from "../types/session.ts"
 import type { PermissionRequest } from "../types/tool.ts"
 import type { ApprovalBridge } from "./approval.ts"
-import { Banner, HEADER_LINES } from "./components/Banner.tsx"
+import { Banner, HEADER_LINES, LARGE_HEADER_LINES } from "./components/Banner.tsx"
 import { Composer, type ComposerHandle } from "./components/Composer.tsx"
 import { ConnectDialog } from "./components/ConnectDialog.tsx"
 import { HelpPanel, HELP_TEXT, COMMANDS, type CommandRow } from "./components/HelpPanel.tsx"
@@ -54,33 +54,19 @@ export { HELP_TEXT }
  * these options is therefore what makes the live region redraw atomically
  * instead of visibly erasing and repainting at streaming rates.
  *
- * `kittyKeyboard` opts into Ink's own Kitty keyboard protocol negotiation —
- * `mode: "auto"` queries the terminal (`CSI ? u`, 200ms timeout) before
- * sending the enable sequence, so an unsupporting terminal is left alone
- * entirely, and Ink pops the protocol on unmount and around any suspend.
- * `disambiguateEscapeCodes` is the one flag the composer actually needs: it's
- * what makes Shift+Enter arrive as a CSI-u sequence (decoded into `key.shift`
- * on a `key.return` event) instead of being indistinguishable from plain
- * Enter — see Composer.tsx.
+ * Avoid the auto probe. Ghostty can echo its CSI reply before raw mode.
  */
 export const INK_RENDER_OPTIONS = {
   exitOnCtrlC: false,
   stdout: synchronizedStdout(process.stdout),
   kittyKeyboard: {
-    mode: "auto",
+    mode: /^(ghostty|WezTerm)$/i.test(process.env.TERM_PROGRAM ?? "") || process.env.TERM === "xterm-kitty"
+      ? "enabled" : "disabled",
     flags: ["disambiguateEscapeCodes"] satisfies KittyFlagName[],
   },
 } as const
 
-/**
- * A `StaticItem` is either the once-printed banner or a settled message.
- *
- * Ink's `<Static>` writes each item exactly once and never revisits it, which
- * is precisely the lifetime the banner wants: printed at session start, then
- * scrollback like any other output. Modelling it as the first item of the same
- * region — rather than a conditional in the live tree — is what makes "once"
- * structural instead of a rule someone has to remember.
- */
+/** The compact header and settled messages go to scrollback once chat begins. */
 type StaticItem =
   | { kind: "banner"; id: string }
   | { kind: "message"; id: string; message: Message }
@@ -116,7 +102,7 @@ or fix inaccuracies rather than rewriting it wholesale — match its existing
   and useful, not exhaustive. Do not invent commands or conventions you cannot
   verify from the code.`
 
-/** Cycle build -> auto -> plan -> build (for /mode with no arg). */
+/** Cycle build -> auto -> plan -> build (for Tab with empty input). */
 export function nextMode(mode: "build" | "auto" | "plan"): "build" | "auto" | "plan" {
   if (mode === "build") return "auto"
   if (mode === "auto") return "plan"
@@ -138,6 +124,7 @@ export type SlashAction =
   | { kind: "compact" }
   | { kind: "reload" }
   | { kind: "listing"; listing: "skills" | "agents" }
+  | { kind: "chooseMode" }
   | { kind: "mode"; mode: "build" | "auto" | "plan" }
   | { kind: "connect" }
   | { kind: "notice"; message: string }
@@ -157,14 +144,14 @@ export function parseSlashCommand(
   if (cmd === "/clear") return { kind: "newSession" }
   if (cmd === "/help") return { kind: "toggleHelp" }
   if (cmd === "/sessions") return { kind: "sessions" }
-  if (cmd === "/model") return { kind: "model" }
+  if (cmd === "/model" || cmd === "/models") return { kind: "model" }
   if (cmd === "/compact") return { kind: "compact" }
   if (cmd === "/reload") return { kind: "reload" }
   if (cmd === "/skills") return { kind: "listing", listing: "skills" }
   if (cmd === "/agents") return { kind: "listing", listing: "agents" }
   if (cmd === "/init") return { kind: "prompt", text: INIT_PROMPT }
   if (cmd === "/connect") return { kind: "connect" }
-  if (cmd === "/mode") return { kind: "mode", mode: nextMode(mode) }
+  if (cmd === "/mode") return { kind: "chooseMode" }
   if (cmd.startsWith("/mode ")) {
     const arg = cmd.slice("/mode ".length).trim()
     if (arg === "build" || arg === "auto" || arg === "plan") return { kind: "mode", mode: arg }
@@ -174,7 +161,7 @@ export function parseSlashCommand(
 }
 
 /** Commands that take no argument and can be submitted immediately on accept. */
-export const NO_ARG_COMMANDS = new Set(["/help", "/sessions", "/compact", "/reload", "/clear", "/exit", "/connect", "/skills", "/agents"])
+export const NO_ARG_COMMANDS = new Set(["/help", "/models", "/model", "/sessions", "/compact", "/reload", "/clear", "/exit", "/connect", "/skills", "/agents"])
 
 /** Whether a command token accepts an argument (so autocomplete only completes the token). */
 export function takesArg(command: string): boolean {
@@ -207,6 +194,13 @@ function subsequence(s: string, q: string): boolean {
 export function matchCommands(prefix: string): CommandRow[] {
   const p = prefix.trim().toLowerCase()
   if (p.length === 0 || !p.startsWith("/")) return []
+  if (p === "/mode" || p.startsWith("/mode ")) {
+    return [
+      { command: "/mode build", description: "Apply rules · ask before changes", opensMenu: true },
+      { command: "/mode plan", description: "Read only · inspect and plan", opensMenu: true },
+      { command: "/mode auto", description: "Run without prompts within rules", opensMenu: true },
+    ].filter(row => row.command.startsWith(p))
+  }
   const byPrefix = COMMANDS.filter((c) => c.command.toLowerCase().startsWith(p))
   const exact = byPrefix.find(row => row.command === p)
   if (exact) return [exact]
@@ -227,7 +221,8 @@ export function activityVerb(messages: Message[]): string {
       if (part?.type === "tool" && part.state.status === "running") return part.tool
     }
   }
-  return "thinking"
+  const tail = messages.at(-1)
+  return tail?.role === "assistant" && tail.parts.at(-1)?.type === "text" ? "writing" : "thinking"
 }
 
 /** The next command after moving the cursor with clamping (wraps within 0..n-1). */
@@ -266,6 +261,7 @@ type LoadState =
   | { kind: "error"; message: string }
 
 export interface HaxoAppProps {
+  initialDraft?: string
   store: TuiStore
   bridge: ApprovalBridge
   model: string
@@ -274,6 +270,10 @@ export interface HaxoAppProps {
   models: string[] | ModelOption[]
   /** Known providers with their connection status, driving the /connect flow and the model picker's level-1. */
   providerCatalog?: ProviderCatalogEntry[]
+  initialPickerProvider?: string
+  onRefreshModels?: (provider?: string) => void
+  onOpenModels?: () => void
+  approvalScope?: (request: PermissionRequest) => string[]
   /** Working directory, shown in the banner and status bar. Optional so unwired hosts still typecheck. */
   cwd?: string
   /**
@@ -295,7 +295,7 @@ export interface HaxoAppProps {
    * only). Optional so unwired hosts keep `/connect` harmless: it dispatches a
    * "not wired in this host" notice instead of crashing.
    */
-  onConnectProvider?: (provider: string, apiKey: string, baseURL?: string) => void
+  onConnectProvider?: (provider: string, apiKey: string, baseURL?: string) => void | Promise<void>
   /**
    * Verifies a provider key with a live authenticated request before the
    * dialog accepts it. Optional so unwired hosts keep /connect harmless: the
@@ -413,7 +413,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
   const [ui, setUi] = useState<UiFlags>({
     showHelp: false,
     showSessions: { kind: "idle" },
-    showModelPicker: false,
+    showModelPicker: !model && !!providerCatalog?.length && !!onConnectProvider && !pending,
     showConnect: false,
     showListing: { kind: "idle" },
   })
@@ -464,6 +464,10 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
   // Imperative handle into the composer so completions/clears reach the real
   // (uncontrolled) TextInput instead of only the matching state.
   const composerRef = useRef<ComposerHandle | undefined>(undefined)
+  const initialDraft = useRef(props.initialDraft)
+  useEffect(() => {
+    if (initialDraft.current) composerRef.current?.set(initialDraft.current)
+  }, [])
   // Exact single match (user typed a full command) => popup yields Enter back
   // to normal submission; otherwise typing "/e" + enter would instantly exit.
   const acVisible = acMatches.length > 0 && !acDismissed && !ui.showModelPicker && !ui.showConnect && pending === undefined
@@ -565,6 +569,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
         bridge.resolve("deny")
         return
       }
+      if (key.meta || key.ctrl) return
       const c = input.toLowerCase()
       if (c === "a") bridge.resolve("allow")
       else if (c === "l") bridge.resolve("always")
@@ -574,7 +579,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
     // Modal components own Esc, including back-navigation inside a picker.
     if (ui.showConnect || ui.showModelPicker || ui.showSessions.kind === "ready") return
     if (key.escape) {
-      if (acActive) return
+      if (acVisible) { setAcDismissed(true); return }
       if (ui.showHelp || ui.showSessions.kind !== "idle" || ui.showListing.kind !== "idle") {
         resetOverlays()
       } else if (store.getState().status === "running") {
@@ -649,6 +654,8 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
           setUi((u) => ({ ...u, showHelp: false, showSessions: { kind: "loading" }, showModelPicker: false }))
           return
         case "model":
+          props.onOpenModels?.()
+          setPickerProvider(model && onConnectProvider ? "*" : undefined)
           setUi((u) => ({ ...u, showHelp: false, showSessions: { kind: "idle" }, showModelPicker: true }))
           return
         case "compact":
@@ -719,6 +726,9 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
           })()
           return
         }
+        case "chooseMode":
+          setAcDismissed(false)
+          return false
         case "mode":
           // Transient hint only — see changeMode. Nothing reaches the transcript.
           changeMode(action.mode)
@@ -749,7 +759,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
           return
       }
     },
-    [changeMode, listAgents, listSkills, mode, model, onAbort, onCompact, onConnectProvider, onExit, onNewSession, onPrompt, onReload, pending, providerCatalog, resetOverlays, showHint, store],
+    [changeMode, listAgents, listSkills, mode, model, props.onOpenModels, onAbort, onCompact, onConnectProvider, onExit, onNewSession, onPrompt, onReload, pending, providerCatalog, resetOverlays, showHint, store],
   )
 
   // The composer stays live while a run is in flight: submitting there
@@ -804,66 +814,40 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
 
   const selectModel = useCallback(
     (spec: string) => {
-      setPickerProvider(undefined)
       closeModelPicker()
       onModelChange(spec)
     },
     [closeModelPicker, onModelChange],
   )
 
+  // A provider name means we came from the model picker. Plain /connect
+  // manages credentials independently when a model is already selected.
+  const [connectProvider, setConnectProvider] = useState<string>()
+  const [pickerProvider, setPickerProvider] = useState<string | undefined>(props.initialPickerProvider)
+
   const closeConnect = useCallback(() => {
+    setUi((u) => ({ ...u, showConnect: false, showModelPicker: !!connectProvider }))
     setConnectProvider(undefined)
-    setUi((u) => ({ ...u, showConnect: false }))
-  }, [])
+  }, [connectProvider])
 
   const submitConnect = useCallback(
-    (provider: string, apiKey: string, baseURL?: string) => {
+    async (provider: string, apiKey: string, baseURL?: string) => {
+      await onConnectProvider?.(provider, apiKey, baseURL)
+      const pick = !model || !!connectProvider
       setConnectProvider(undefined)
-      setUi((u) => ({ ...u, showConnect: false }))
-      // In the guided flow the very next step is picking a model from the
-      // provider just connected — one pass, no second command to discover.
-      if (guidedStart.current && providerCatalog?.some((p) => p.name === provider)) {
-        setPickerProvider(provider)
-        setUi((u) => ({ ...u, showModelPicker: true }))
-      }
-      onConnectProvider?.(provider, apiKey, baseURL)
+      setPickerProvider(pick ? provider : undefined)
+      setUi((u) => ({ ...u, showConnect: false, showModelPicker: pick }))
     },
-    [onConnectProvider, providerCatalog],
+    [onConnectProvider, model, connectProvider],
   )
 
-  // The /model picker's "+ connect a provider…" row routes here. The host
-  // decides what to do; a common choice is to open the same /connect dialog,
-  // which the app already renders when `showConnect` is true. Without a host
-  // hook the row is hidden, so this never fires.
-  const [connectProvider, setConnectProvider] = useState<string | undefined>(undefined)
-  // Guided first run: with no model configured the session opens straight
-  // into connect, then straight into that provider's model list — provider,
-  // key, model in one pass. Esc skips at any point (the tip line stays as the
-  // fallback) and it never re-arms within the session.
-  const guidedStart = useRef(false)
-  const [pickerProvider, setPickerProvider] = useState<string | undefined>(undefined)
-  useEffect(() => {
-    if (
-      model.length === 0 &&
-      !guidedStart.current &&
-      onConnectProvider !== undefined &&
-      providerCatalog !== undefined &&
-      providerCatalog.length > 0 &&
-      pending === undefined
-    ) {
-      guidedStart.current = true
-      setConnectProvider(undefined)
-      setUi((u) => ({ ...u, showConnect: true }))
-    }
-    // Runs once on mount; the guards keep it from re-arming later.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
   const handleProviderConnect = useCallback(
-    (_provider: string) => {
+    (provider: string) => {
       clearHint()
-      setConnectProvider(_provider)
+      setPickerProvider(undefined)
+      setConnectProvider(provider)
       setUi((u) => ({ ...u, showModelPicker: false, showConnect: true }))
-      onProviderConnect?.(_provider)
+      onProviderConnect?.(provider)
     },
     [clearHint, onProviderConnect],
   )
@@ -887,7 +871,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
       composerRef.current?.set("")
       submit(row.command)
     } else {
-      composerRef.current?.set(takesArg(row.command) ? `${row.command} ` : row.command)
+      composerRef.current?.set(takesArg(row.command) && !row.opensMenu ? `${row.command} ` : row.command)
     }
   }, [acCursor, acMatches, submit])
 
@@ -897,6 +881,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
   const composerPlaceholder = composerDisabled
     ? pending !== undefined
       ? "awaiting approval…"
+      : ui.showModelPicker && !model ? "type to filter · enter to choose"
       : ui.showModelPicker || ui.showConnect ? "esc to go back" : "esc to close"
     : running
       ? "queued until the current run finishes…"
@@ -938,16 +923,14 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
     ui.showListing.kind !== "idle" ||
     pending !== undefined
 
-  // The banner leads the static region, so it prints once per session and is
-  // never redrawn. A `/clear` or a resume bumps the epoch, which remounts the
-  // region — and a new session is exactly when a session header should print
-  // again.
+  // Keep the welcome screen live so resizing a split pane can reflow the wordmark.
+  const welcome = state.messages.length === 0
   const staticItems = useMemo<StaticItem[]>(
-    () => [
+    () => welcome ? [] : [
       { kind: "banner", id: "banner" },
       ...finalized.map((message): StaticItem => ({ kind: "message", id: message.id, message })),
     ],
-    [finalized],
+    [finalized, welcome],
   )
 
   // --- bottom pinning ------------------------------------------------------
@@ -958,6 +941,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
   // to nothing on its own once the content fills the viewport.
   const { stdout } = useStdout()
   const { columns, rows } = useTerminalSize(stdout)
+  const largeHeader = welcome && rows >= (overlay ? 28 : 24) && columns >= 60
   const transcriptLines = useMemo(
     () => estimateTranscriptLines(state.messages, columns) + state.notices.length,
     [state.messages, state.notices.length, columns],
@@ -969,7 +953,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
       0
     : bottomPadding({
         height: rows,
-        banner: HEADER_LINES,
+        banner: largeHeader ? LARGE_HEADER_LINES : HEADER_LINES,
         input: composerHeight(composerValue, columns),
         footer: FOOTER_LINES,
         transcript:
@@ -1004,7 +988,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
           item.kind === "banner" ? (
             // No marginTop: the header is the first thing on the screen, and
             // a blank line above it is a blank line at the top of the session.
-            <Box key="banner" flexDirection="column">
+            <Box key="banner" width={columns} flexDirection="column">
               <Banner />
             </Box>
           ) : (
@@ -1016,23 +1000,26 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
       </Static>
 
       <Box flexDirection="column">
+        {welcome && <Banner large={largeHeader} />}
         {/* Bottom-pinning padding. First in the live region, so what follows
             it lands on the terminal's last rows. */}
         {padding > 0 ? <Box height={padding} flexShrink={0} /> : null}
 
         {live.length > 0 || state.notices.length > 0 ? (
           <Box marginTop={finalized.length > 0 ? 1 : 0}>
-            <Transcript messages={live} notices={state.notices} toolsExpanded={state.toolsExpanded} />
+            <Transcript messages={live} awaitingTool={pending?.tool} notices={state.notices} toolsExpanded={state.toolsExpanded} />
           </Box>
         ) : null}
 
         {/* How the last turn ended, inline where it happened: "interrupted"
             for a deliberate abort, the error in red for a failure. */}
-        <TurnOutcome status={state.status} endReason={state.endReason} error={state.error} />
+        {!state.error || state.messages.at(-1)?.error !== state.error ? (
+          <TurnOutcome status={state.status} endReason={state.endReason} error={state.error} />
+        ) : null}
 
         {pending !== undefined ? (
           <Box marginTop={1}>
-            <PermissionDialog request={pending} />
+            <PermissionDialog request={pending} scope={props.approvalScope?.(pending)} />
           </Box>
         ) : null}
 
@@ -1088,6 +1075,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
           <Box marginTop={1}>
             <ModelPicker
               models={models}
+              onRefresh={props.onRefreshModels}
               current={model}
               onSelect={selectModel}
               onCancel={closeModelPicker}
@@ -1103,6 +1091,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
             <ConnectDialog
               providerCatalog={providerCatalog}
               onConnect={submitConnect}
+              verifyProviderKey={props.verifyProviderKey}
               onCancel={closeConnect}
               initialProvider={connectProvider}
             />
@@ -1110,7 +1099,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
         ) : null}
 
         {/* Transient while a run is in flight: verb, elapsed, tokens, the way out. */}
-        {running ? (
+        {running && !pending ? (
           <Box marginTop={1}>
             <ActivityLine
               verb={activityVerb(state.messages)}
@@ -1162,6 +1151,9 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
           </Box>
         ) : null}
 
+        {composerDisabled && composerValue && !pending && (
+          <Box paddingLeft={2}><Text color={theme.muted} wrap="truncate-end">Draft · {composerValue}</Text></Box>
+        )}
         {/* First-run guidance (omp's tip line): with no model chosen, the one
             thing a fresh user must do is connect a provider and pick a model.
             It disappears the moment a model is active. */}
@@ -1169,11 +1161,12 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
           <Box marginBottom={1}>
             <Text dimColor>
               <Text italic>{"Tip: "}</Text>
-              {"/connect adds a provider (API key or local daemon), /model picks who answers"}
+              {"/models chooses a provider and model · /connect edits keys"}
             </Text>
           </Box>
         ) : null}
 
+        <Box flexDirection="column" display={ui.showModelPicker || ui.showConnect || pending ? "none" : "flex"}>
         <Composer
           disabled={composerDisabled}
           mode={mode}
@@ -1187,10 +1180,11 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
           onPopupDismiss={onPopupDismiss}
           onPopQueued={() => store.popLastQueued()}
           autocomplete={
-            acActive ? <SlashAutocomplete matches={acMatches} cursor={acCursor} typed={composerValue} /> : null
+            acVisible ? <SlashAutocomplete matches={acMatches} cursor={acCursor} typed={composerValue} mode={mode} /> : null
           }
         />
 
+        </Box>
         {/* Where you are and what is answering, on the terminal's last row:
             cwd (branch) left; ctx%, mode, model, cost right. */}
         <StatusBar
@@ -1198,7 +1192,7 @@ export function HaxoApp(props: HaxoAppProps): React.ReactElement {
           branch={branch}
           model={model}
           mode={mode}
-          status={state.status}
+          status={pending ? "idle" : state.status}
           usage={state.usage}
           contextLimit={contextLimit}
           ctxTokens={state.ctxTokens}

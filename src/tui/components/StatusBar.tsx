@@ -270,7 +270,6 @@ export function StatusBar({
   // Cost stays on the cumulative totals — that is the one figure that is
   // genuinely a running sum.
   const cost = sessionCost(usage, promptPricePerMtok, completionPricePerMtok)
-  const running = status === "running"
   const left = footerLeft(cwd, branch)
   const segments = footerSegments({
     model,
@@ -281,12 +280,12 @@ export function StatusBar({
 
   return (
     <Box paddingLeft={2} gap={1}>
-      {running ? <Spinner /> : null}
-      {left.length > 0 ? (
-        <Text dimColor wrap="truncate-middle">{left}</Text>
-      ) : null}
-      <Box flexGrow={1} justifyContent="flex-end">
-        <Text>
+      {status === "running" && <Spinner />}
+      <Box flexGrow={1} flexBasis={0}>
+        <Text color={theme.muted} wrap="truncate-middle">{left}</Text>
+      </Box>
+      <Box flexShrink={1} maxWidth="70%" justifyContent="flex-end">
+        <Text wrap="truncate-middle">
           {segments.map((seg, i) => {
             if (seg.role === "model") {
               return <Text key={i} color={theme.model}>{seg.text}</Text>
@@ -387,8 +386,7 @@ export function ActivityLine({ verb, startedAt, usage, now, queued }: ActivityLi
   const tokens = usage.input + usage.output + usage.reasoning
   return (
     <Box paddingLeft={2} gap={1}>
-      <Spinner />
-      <Text color={theme.accent}>{verb}</Text>
+      <Text bold color={theme.accent}>{verb}</Text>
       <Text dimColor>·</Text>
       <Text dimColor>{formatElapsed(elapsedMs)}</Text>
       {tokens > 0 ? (

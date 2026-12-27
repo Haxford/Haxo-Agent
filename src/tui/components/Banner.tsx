@@ -20,31 +20,33 @@ export function tildeCwd(
   return cwd.startsWith(prefix) ? `~/${cwd.slice(prefix.length)}` : cwd
 }
 
-/** Render the session header: geometric H down the left, facts to its right. */
-export function Banner(): React.ReactElement {
+// Half blocks keep the letterforms on the terminal cell grid.
+const mark = [
+  "██    ██   ▄████▄   ▀██  ██▀   ▄████▄ ",
+  "██▄▄▄▄██  ██▀  ▀██    ████    ██▀  ▀██",
+  "██▀▀▀▀██  ████████    ████    ██▄  ▄██",
+  "██    ██  ██    ██  ▄██  ██▄   ▀████▀ ",
+]
+export const LARGE_HEADER_LINES = HEADER_LINES + mark.length
+
+export function Banner({ large = false }: { large?: boolean }): React.ReactElement {
   return (
-    <Box flexDirection="column">
-      <Text>
-        <Text bold color={theme.accent}>{"║ ║"}</Text>
-        <Text>{"  "}</Text>
-        <Text bold color={theme.accent}>{"haxo"}</Text>
-        <Text dimColor>{" v"}{VERSION}</Text>
+    <Box flexDirection="column" alignItems="center">
+      {large && mark.map((line, i) => (
+        <Text key={line} bold color={i < 2 ? theme.user : theme.toolIcon}>
+          {line.slice(0, 8)}
+          <Text color={i < 2 ? theme.accent : theme.success}>{line.slice(8, 18)}</Text>
+          <Text color={theme.text}>{line.slice(18, 28)}</Text>
+          <Text color={i < 2 ? theme.toolIcon : theme.accent}>{line.slice(28)}</Text>
+        </Text>
+      ))}
+      <Text bold color={theme.accent}>{"haxo v"}{VERSION}</Text>
+      <Text wrap="truncate-end">
+        <Text color={theme.accent}>/models</Text>{" choose   "}
+        <Text color={theme.accent}>/sessions</Text>{" resume   "}
+        <Text color={theme.accent}>/help</Text>{" keys"}
       </Text>
-      <Text>
-        <Text bold color={theme.accent}>{"╠═╣"}</Text>
-        <Text>{"  "}</Text>
-        <Text color={theme.accent}>{"/model"}</Text>
-        <Text dimColor>{" choose · "}</Text>
-        <Text color={theme.accent}>{"/sessions"}</Text>
-        <Text dimColor>{" resume · "}</Text>
-        <Text color={theme.accent}>{"/help"}</Text>
-        <Text dimColor>{" keys"}</Text>
-      </Text>
-      <Text>
-        <Text bold color={theme.accent}>{"║ ║"}</Text>
-        <Text>{"  "}</Text>
-        <Text dimColor>{"esc interrupt · ctrl+c twice quit"}</Text>
-      </Text>
+      <Text dimColor wrap="truncate-end">esc interrupt · ctrl+c twice quit</Text>
     </Box>
   )
 }

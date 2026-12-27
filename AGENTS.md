@@ -1,6 +1,6 @@
 # AGENTS.md — haxo
 
-A terminal AI agent harness with a TUI. Bun + TypeScript (strict), Vercel AI SDK for
+A terminal coding agent with a TUI. Bun + TypeScript (strict), Vercel AI SDK for
 providers, Ink for the TUI. Single process. This file is the shared convention contract —
 follow it exactly.
 
@@ -18,14 +18,17 @@ follow it exactly.
 | Path | Owner | Contents |
 |---|---|---|
 | `src/types/` | coordinator (FROZEN) | Shared contracts. Import from here; never modify. |
-| `src/agent/` | claude | The agentic loop, system prompt assembly |
-| `src/providers/` | claude | AI SDK model/provider resolution |
-| `src/tools/` | claude | Tool implementations (read/write/edit/bash/glob/grep/todo/task) |
-| `src/permission/` | claude | Permission rule engine |
+| `src/agent/` | claude | The agentic loop, system prompt, retry, compaction |
+| `src/providers/` | claude | AI SDK model/provider resolution, catalogs, auth |
+| `src/tools/` | claude | Tool implementations (read/write/edit/bash/glob/grep/todo/task/webfetch) |
+| `src/permission/` | claude | Permission rule engine and always-allow persistence |
+| `src/extend/` | claude | Skills, extensions and themes under `~/.haxo` |
+| `src/mcp/` | claude | MCP client and bridge (built, not yet wired into the loop) |
+| `src/budget/` | claude | Prototype request-budget calculator (loop does not call it yet) |
 | `src/session/` | pi | JSONL session persistence, resume, fork |
 | `src/tui/` | pi | Ink TUI: transcript, composer, dialogs, slash commands |
 | `tests/` | pi | Test suites |
-| `src/index.ts`, `src/config/` | coordinator | Entrypoint, wiring, config loading |
+| `src/index.ts`, `src/config/` | coordinator | Entrypoint, CLI parsing, config loading |
 
 `.haxo/settings.local.json` is machine-local: the permission engine writes
 "always allow" rules there on user approval. It **is** in `.gitignore`, so it

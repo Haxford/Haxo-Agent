@@ -50,7 +50,7 @@ Usage:
 
       const decision = await ctx.askPermission({
         tool: "write",
-        args: { filePath: path },
+        args: { filePath: path, content: args.content },
         title: `${exists ? "Overwrite" : "Create"} ${path}`,
         sessionID: ctx.sessionID,
       })

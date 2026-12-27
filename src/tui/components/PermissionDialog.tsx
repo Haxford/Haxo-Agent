@@ -1,11 +1,14 @@
-import { Box, Text } from "ink"
+import { Box, Text, useInput } from "ink"
 import React from "react"
 
 import type { PermissionRequest } from "../../types/tool.ts"
+import { tildeCwd } from "./Banner.tsx"
+import { changePreview, DiffView, MAX_DIFF_LINES } from "./Diff.tsx"
 import { theme } from "../theme.ts"
 
 export interface PermissionDialogProps {
   request: PermissionRequest
+  scope?: string[]
 }
 
 /** Glyph + color summarizing the action kind (write/edit = mutate, bash = shell, etc.). */
@@ -43,72 +46,55 @@ function subjectOf(request: PermissionRequest): string | undefined {
   return typeof v === "string" ? v : undefined
 }
 
-/**
- * True when the args block would repeat exactly what the title and subject
- * already show — the common single-argument case (`{ command: "…" }`), which
- * otherwise prints the same command three times in one box.
- */
-function argsRedundant(request: PermissionRequest, subject: string | undefined): boolean {
-  const entries = Object.entries(request.args)
-  if (entries.length !== 1) return false
-  const [key, value] = entries[0]!
-  if (typeof value !== "string") return false
-  return value === subject || value === request.title
+/** Make control sequences visible instead of letting them rewrite the question. */
+function literal(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}]/gu, c => "\\u{" + c.codePointAt(0)!.toString(16) + "}")
 }
 
-export function PermissionDialog({ request }: PermissionDialogProps): React.ReactElement {
+export function PermissionDialog({ request, scope }: PermissionDialogProps): React.ReactElement {
   const kind = actionKind(request.tool)
   const subject = subjectOf(request)
-  const args = formatArgs(request.args)
-  // A single coloured border — the one interruption the chrome is allowed.
-  //
-  // Everywhere else groups with rails and separates with dim rules, precisely
-  // so that this can be different: a permission prompt is the only moment the
-  // UI stops the user rather than informing them, and it has to be
-  // unmistakable at a glance, not just one more block in the flow. The colour
-  // is `warning`, not `accent`, because accent is already spent on the prompt
-  // glyph and the active mode; yellow is what this file's palette reserves for
-  // "something wants your attention", which is the entire content here.
+  const title = subject && request.args.filePath === subject ? request.title.replace(subject, () => tildeCwd(subject)) : request.title
+  const sameFile = request.args.filePath && scope?.length === 1 && scope[0] === subject
+  const preview = changePreview(request.tool, request.args)
+  const [expanded, setExpanded] = React.useState(false)
+  useInput((input, key) => {
+    if (key.ctrl && input === "o") setExpanded(open => !open)
+  })
+  const extra = Object.fromEntries(Object.entries(request.args).filter(([name]) =>
+    !["command", "filePath", "path"].includes(name) &&
+    !(preview && ["content", "oldString", "newString", "edits"].includes(name))))
+  const all = Array.isArray(request.args.edits) && request.args.edits.some(edit => edit?.replaceAll)
   return (
-    <Box
-      flexDirection="column"
-      borderStyle="single"
-      borderColor={kind.color}
-      paddingX={1}
-    >
+    <Box flexDirection="column" borderStyle="single" borderColor={kind.color} paddingX={1} width="100%">
       <Box gap={1}>
-        <Text color={kind.color} bold>{"△"}</Text>
-        <Text bold color={kind.color}>{kind.word}</Text>
-        <Text dimColor>·</Text>
-        <Text bold>{request.tool}</Text>
-      </Box>
-      <Box marginTop={1}>
-        <Text bold wrap="truncate-end">{request.title}</Text>
-      </Box>
-      {subject !== undefined ? (
-        <Text dimColor wrap="truncate-end">{subject}</Text>
-      ) : null}
-      {!argsRedundant(request, subject) ? (
-        <Box flexDirection="column" marginTop={1}>
-          <Text dimColor>{"args:"}</Text>
-          <Text color={theme.muted}>{args}</Text>
+        <Text bold color={kind.color}>{kind.glyph} {kind.word}</Text>
+        {kind.word !== request.tool && !kind.word.startsWith(request.tool + " ") && <Text color={theme.muted}>{request.tool}</Text>}
+        <Box flexGrow={1} justifyContent="flex-end">
+          <Text color={theme.warning}>awaiting approval</Text>
         </Box>
-      ) : null}
-      <Box gap={3} marginTop={1}>
-        <Text>
-          <Text color={theme.success} bold>{"[a]"}</Text>
-          {" allow once"}
-        </Text>
-        <Text>
-          <Text color={theme.accent} bold>{"[l]"}</Text>
-          {" always (this session)"}
-        </Text>
-        <Text>
-          <Text color={theme.error} bold>{"[d]"}</Text>
-          {" deny"}
-        </Text>
       </Box>
-      <Text dimColor>{"esc = deny"}</Text>
+      {request.title !== subject && <Text bold>{literal(title)}</Text>}
+      {subject && (!request.title.includes(subject) || request.title === subject) ?
+        <Text bold color={theme.accent}>{literal(subject)}</Text> : null}
+      {preview && <Box flexDirection="column" marginTop={1}>
+        {all && <Text color={theme.warning}>Includes replace-all edits</Text>}
+        {request.tool === "write" && <Text color={theme.warning}>Proposed file contents · full write</Text>}
+        <DiffView text={preview} max={expanded ? MAX_DIFF_LINES : 6} />
+        {preview.split("\n").length > 6 && <Text color={theme.muted}>ctrl+o {expanded ? "collapse" : "expand"} preview</Text>}
+      </Box>}
+      {Object.keys(extra).length > 0 && (
+        <Text color={theme.muted}>args: {JSON.stringify(extra).length < 96 ? JSON.stringify(extra) : formatArgs(extra)}</Text>
+      )}
+      {scope?.length ? (
+        <Text><Text color={theme.muted}>Matching this turn · </Text>{sameFile ? "this file" : literal(scope.join(" · "))}</Text>
+      ) : null}
+      <Box gap={2} marginTop={1} flexWrap="wrap">
+        <Text color={theme.success} bold>[a] allow once</Text>
+        <Text color={theme.accent}>[l] allow matching</Text>
+        <Text color={theme.error}>[d] deny</Text>
+        <Text color={theme.muted}>esc deny</Text>
+      </Box>
     </Box>
   )
 }

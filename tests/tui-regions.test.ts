@@ -4,7 +4,7 @@ import React from "react"
 import type { Message } from "../src/types/message.ts"
 import { HaxoApp } from "../src/tui/app.tsx"
 import { createApprovalBridge } from "../src/tui/approval.ts"
-import { Banner, HEADER_LINES } from "../src/tui/components/Banner.tsx"
+import { Banner, HEADER_LINES, LARGE_HEADER_LINES } from "../src/tui/components/Banner.tsx"
 import { PermissionDialog } from "../src/tui/components/PermissionDialog.tsx"
 import { SpinnerProvider } from "../src/tui/components/Spinner.tsx"
 import { StatusBar, TurnOutcome, shortModel } from "../src/tui/components/StatusBar.tsx"
@@ -77,15 +77,14 @@ function frameOf(el: React.ReactElement, options?: { columns?: number }): string
 
 // ---------------------------------------------------------------------------
 
-describe("header: geometric H, three lines, printed once, into scrollback", () => {
-  test("it is the first thing on screen and carries the facts you act on", () => {
+describe("responsive header", () => {
+  test("the full wordmark and shortcuts fit above the composer", () => {
     const { inst } = mount({ contextLimit: 200_000 })
-    const lines = (inst.lastFrame() ?? "").split("\n")
-    // Line 1: H glyph, then name+version.
-    expect(lines[0]?.includes("haxo v")).toBe(true)
-    expect(lines[0]?.includes("\u2551")).toBe(true) // ║ bar of the H
-    // Line 2: the three shortcuts, aligned after the crossbar.
-    expect(inst.lastFrame() ?? "").toContain("\u2560\u2550\u2563") // ╠═╣
+    const frame = inst.lastFrame() ?? ""
+    expect(frame).toContain("haxo v")
+    expect(frame).toContain("██▄▄▄▄██")
+    const large = frameOf(React.createElement(Banner, { large: true }), { columns: 60 })
+    expect(large.split("\n")).toHaveLength(LARGE_HEADER_LINES)
     expect(inst.lastFrame() ?? "").toContain("/model")
     expect(inst.lastFrame() ?? "").toContain("/sessions")
     expect(inst.lastFrame() ?? "").toContain("/help")
@@ -115,6 +114,27 @@ describe("header: geometric H, three lines, printed once, into scrollback", () =
     const rendered = frameOf(React.createElement(Banner))
     expect(rendered.split("\n")).toHaveLength(HEADER_LINES)
     expect(HEADER_LINES).toBe(3)
+  })
+
+  test("the welcome mark reflows with a split pane and gives way to the chat header", async () => {
+    const { store, inst } = mount()
+    expect(inst.lastFrame()).toContain("██▄▄▄▄██")
+    inst.stdout.columns = 56
+    inst.stdout.rows = 18
+    inst.stdout.emit("resize")
+    await flush()
+    expect(inst.lastFrame()).not.toContain("██▄▄▄▄██")
+    expect(inst.lastFrame()).toContain("/models")
+    inst.stdout.columns = 100
+    inst.stdout.rows = 40
+    inst.stdout.emit("resize")
+    await flush()
+    expect(inst.lastFrame()).toContain("██▄▄▄▄██")
+    store.dispatch({ type: "message.updated", message: assistantText("m1", "answer") })
+    await flush()
+    expect(inst.lastFrame()).not.toContain("██▄▄▄▄██")
+    expect(count(inst.lastFrame() ?? "", "haxo v")).toBe(1)
+    inst.unmount()
   })
 
   test("it survives a streaming reply without being redrawn a second time", async () => {
@@ -472,3 +492,16 @@ describe("colour roles", () => {
   })
 })
 
+
+test("edit approval shows both versions, the matching rule and no raw controls", () => {
+  const frame = frameOf(React.createElement(PermissionDialog, {
+    request: { sessionID: "s", tool: "edit", title: "Edit app.ts",
+      args: { filePath: "app.ts", edits: [{ oldText: "old", newText: "new\u001b[2J" }] } },
+    scope: ["src/**"],
+  }))
+  expect(frame).toContain("- old")
+  expect(frame).toContain("+ new")
+  expect(frame).toContain("src/**")
+  expect(frame).not.toContain("\u001b[2J")
+  expect(frame).toContain("esc deny")
+})

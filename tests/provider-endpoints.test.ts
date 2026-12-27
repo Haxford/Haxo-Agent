@@ -1,3 +1,8 @@
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { generateText } from "ai"
+import { codexModels, hostedModels, pickerModels } from "../src/providers/catalog.ts"
 import { afterEach, describe, expect, test } from "bun:test"
 
 import {
@@ -7,6 +12,10 @@ import {
   USER_AGENT,
   attributionHeaders,
   fetchOpenRouterCatalog,
+  listKnownModels,
+  installedLlamaModels,
+  localModels,
+  listKnownModelsAsync,
   parseModelSpec,
   refreshOpenRouterCatalog,
   resolveModel,
@@ -167,10 +176,34 @@ describe("verifyEndpoint: URL and auth header per provider", () => {
 /* llama.cpp: keyless local provider                                           */
 /* -------------------------------------------------------------------------- */
 
+test("the picker only offers configured IDs that have a runtime adapter", async () => {
+  stubFetch()
+  const providers = {
+    moonshot: { apiKey: FAKE_KEY, models: ["my-model"] },
+    unknown: { apiKey: FAKE_KEY, models: ["unsupported"] },
+  }
+  for (const models of [listKnownModels({ providers }), await listKnownModelsAsync({ providers })]) {
+    expect(models).toContainEqual({ spec: "moonshot/my-model", available: true })
+    expect(models.some((m) => m.spec.startsWith("unknown/"))).toBe(false)
+  }
+})
+
 describe("llama.cpp: keyless local provider", () => {
+  test("picker checks the chosen loopback server and skips a remote config override", async () => {
+    const calls = stubFetch()
+    const providers = {
+      llamacpp: { baseURL: "http://127.0.0.1:18324/v1", models: ["configured"] },
+      ollama: { baseURL: "https://untrusted.invalid/v1", models: ["configured"] },
+    }
+    const models = await listKnownModelsAsync({ providers })
+    expect(calls.map((call) => call.url)).toEqual(["http://127.0.0.1:18324/health"])
+    expect(models.find((m) => m.spec.startsWith("llamacpp/"))?.available).toBe(true)
+    expect(models.find((m) => m.spec.startsWith("ollama/"))?.available).toBe(false)
+  })
+
   test("verification probes /health, not /models, and carries no key", async () => {
     const calls = stubFetch(200)
-    await expect(verifyProviderKey("llamacpp", "")).resolves.toEqual({ ok: true })
+    await expect(verifyProviderKey("llamacpp", "", "http://localhost:8080/v1")).resolves.toEqual({ ok: true })
     expect(calls).toHaveLength(1)
     expect(calls[0]?.url).toBe("http://localhost:8080/health")
     expect(calls[0]?.headers["authorization"]).toBeUndefined()
@@ -377,5 +410,90 @@ describe("refreshOpenRouterCatalog", () => {
       "openrouter/vendor/recovered",
     ])
     expect(calls).toHaveLength(1)
+  })
+})
+
+describe("model discovery", () => {
+  test("desktop Llama uses the same router for discovery and inference, with a safe offline list", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "haxo-discovery-"))
+    const keys = ["HOME", "LLAMA_ARG_PORT", "LLAMACPP_HOST", "LLAMA_CPP_BASE_URL", "LLAMACPP_MODEL"]
+    const before = keys.map(key => process.env[key])
+    try {
+      for (const key of keys) delete process.env[key]
+      process.env.HOME = dir
+      const id = "local/LFM3-Omni-GGUF:Q8_0"
+      const calls = stubFetch(200, { data: [{ id }, { id: "\x1b[2J" }, null] })
+      await localModels("llamacpp", {})
+      expect(calls[0]?.url).toBe("http://localhost:8080/v1/models")
+      await Bun.write(join(dir, "Library/Application Support/Llama/models.ini"),
+        "[" + id + "]\npath=private\n[bad\x1b]\n[*]\n")
+      expect(await localModels("llamacpp", {})).toEqual([{ spec: "llamacpp/" + id, contextLength: undefined }])
+      expect(calls[1]?.url).toBe("http://127.0.0.1:9931/v1/models")
+      expect(calls[1]?.headers.authorization).toBeUndefined()
+      expect(installedLlamaModels({})).toEqual([{ spec: "llamacpp/" + id, available: false }])
+      const generation = stubFetch(400)
+      await expect(generateText({ model: resolveModel("llamacpp/" + id), prompt: "hi", maxRetries: 0 })).rejects.toThrow()
+      expect(generation[0]?.url).toBe("http://127.0.0.1:9931/v1/chat/completions")
+      process.env.LLAMA_ARG_PORT = "9912"
+      expect(installedLlamaModels({})).toEqual([])
+      await localModels("llamacpp", {})
+      expect(generation[1]?.url).toBe("http://127.0.0.1:9912/v1/models")
+      process.env.LLAMACPP_HOST = "localhost:9123"
+      await localModels("llamacpp", {})
+      expect(generation[2]?.url).toBe("http://localhost:9123/v1/models")
+    } finally {
+      keys.forEach((key, index) => {
+        if (before[index] === undefined) delete process.env[key]
+        else process.env[key] = before[index]
+      })
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("local catalogs distinguish empty, unreachable and configured servers without forwarding keys", async () => {
+    const calls = stubFetch(200, { models: [{ name: "one:latest" }, { model: "two" }, { name: " " }], data: [] })
+    const providers = {
+      ollama: { baseURL: "http://localhost:9988/v1/", apiKey: FAKE_KEY },
+      llamacpp: { baseURL: "http://127.0.0.1:9999" },
+    }
+    expect((await localModels("ollama", { providers }))?.map(m => m.spec)).toEqual(["ollama/one:latest", "ollama/two"])
+    expect(await localModels("llamacpp", { providers })).toEqual([])
+    providers.llamacpp.baseURL = "https://untrusted.invalid/v1"
+    expect(await localModels("llamacpp", { providers })).toBeUndefined()
+    expect(calls.map(c => c.url)).toEqual(["http://localhost:9988/api/tags", "http://127.0.0.1:9999/v1/models"])
+    expect(calls.some(c => !!c.headers.authorization)).toBe(false)
+    stubFetch(503)
+    expect(await localModels("ollama", { providers })).toBeUndefined()
+  })
+
+  test("account visibility, tool support and explicit IDs govern the picker", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "haxo-cache-"))
+    const { CODEX_HOME, XDG_CACHE_HOME } = process.env
+    process.env.CODEX_HOME = process.env.XDG_CACHE_HOME = dir
+    try {
+      await Bun.write(join(dir, "models_cache.json"), JSON.stringify({ models: [
+        { slug: "listed", visibility: "list", context_window: 32000 },
+        { slug: "hidden", visibility: "hide" }, { slug: "x\nbad", visibility: "list" },
+      ] }))
+      await Bun.write(join(dir, "opencode/models.json"), JSON.stringify({ openai: { models: {
+        chat: { id: "chat", tool_call: true, limit: { context: 60000 } },
+        legacy: { id: "legacy", tool_call: true, status: "deprecated" },
+        image: { id: "image", tool_call: false },
+      } } }))
+      const known = ["codex/old", "openai/old", "openai/own"].map(spec => ({ spec, available: true }))
+      const models = pickerModels(known, { codex: codexModels(), ...await hostedModels() },
+        { providers: { openai: { models: ["own"] } } })
+      expect(models.map(m => m.spec)).toEqual(["openai/own", "codex/listed", "openai/chat"])
+      expect(models.map(m => m.contextLength)).toEqual([undefined, 32000, 60000])
+      expect(models.every(m => m.available)).toBe(true)
+      await Bun.write(join(dir, "models_cache.json"), "{")
+      expect(codexModels()).toEqual([])
+    } finally {
+      if (CODEX_HOME === undefined) delete process.env.CODEX_HOME
+      else process.env.CODEX_HOME = CODEX_HOME
+      if (XDG_CACHE_HOME === undefined) delete process.env.XDG_CACHE_HOME
+      else process.env.XDG_CACHE_HOME = XDG_CACHE_HOME
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

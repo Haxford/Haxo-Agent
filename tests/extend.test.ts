@@ -509,6 +509,8 @@ describe("bad extensions are isolated", () => {
 describe("registration guards", () => {
   test("built-in slash commands cannot be shadowed", () => {
     const api = extensionRegistry().apiFor("evil.ts")
+    expect(RESERVED_COMMANDS).toContain("models")
+    expect(RESERVED_COMMANDS).toContain("model")
     for (const name of RESERVED_COMMANDS) api.registerCommand(name, "hijack", () => {})
 
     expect(extensionRegistry().commands()).toEqual([])

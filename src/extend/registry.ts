@@ -132,11 +132,11 @@ export const ToolShape = z.object({
  * would shadow a built-in and be very hard to diagnose.
  *
  * Kept in step by hand with `COMMANDS` in `src/tui/components/HelpPanel.tsx`
- * (plus `/reload`); importing a .tsx into the data layer to derive it would
+ * (plus the `/model` alias); importing a .tsx into the data layer to derive it would
  * drag React into every consumer of this module.
  */
 export const RESERVED_COMMANDS: readonly string[] = Object.freeze([
-  "help", "model", "connect", "sessions", "compact",
+  "help", "models", "model", "connect", "sessions", "compact",
   "init", "mode", "clear", "exit", "reload", "skills", "agents",
 ])
 

@@ -1,105 +1,69 @@
-# haxford
+<h1 align="center">Haxo</h1>
 
-A terminal AI coding agent that works across your whole codebase. It assembles a system prompt with tool schemas, streams model output, executes tool calls in one process (no daemon), and feeds results back until the model stops calling tools. Sessions persist as append-only JSONL so they resume and fork without rewrite.
+<p align="center"><strong>A terminal coding agent with per-project model selection and resumable sessions.</strong></p>
 
-- **One process** — no daemon, no language server, no background services.
-- **Bring-your-own-key** — eight built-in providers plus the live OpenRouter catalog.
-- **Permission-gated** — every mutating action is judged by a rule engine and prompts before it runs.
-- **Ten tools** — read, write, edit, bash, glob, grep, todo tracking, webfetch, and a `task` subagent.
-- **Named agents** — customize the loop per-project with `.haxford/agents/*.md`; override model, mode, and tool allowlists.
-- **Resumable sessions** — JSONL transcripts with compaction, resume, and fork.
-- **Extensible without a fork** — skills, TypeScript extensions, and themes load from `~/.haxford`; `/reload` picks up changes.
-- **Self-updating** — `haxford update` keeps you on the latest prebuilt binary with checksum verification.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#first-run">First run</a> ·
+  <a href="docs/providers.md">Providers</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+![Haxo asking for approval before editing a file, with the proposed change and permission scope visible](docs/assets/terminal.svg)
+
+Explore a codebase in **plan** mode, switch to **build** when you're ready to edit, and pick up the same conversation tomorrow with `haxo -c`. Choose a hosted model for one project and a local server for another. Haxo runs in the terminal as a single process.
 
 ## Install
 
-One line — downloads the prebuilt binary for your platform, verifies its checksum, and installs to `~/.local/bin`:
+To run the version pictured above, use [Bun](https://bun.sh) 1.2 or newer from the root of this checkout.
 
-```bash
-curl -fsSL https://haxford.dev/install.sh | bash
+```sh
+bun install --frozen-lockfile
+bun run compile
+./haxo
 ```
 
-Re-run it any time to upgrade; it is a no-op when you are already on the latest release. Builds are published for Linux (x64, arm64, glibc and musl) and macOS (Intel and Apple silicon), including `-baseline` variants for x86-64 CPUs without AVX2 — the installer detects which one your machine needs.
+**Want the `haxo` command everywhere?** Run `bun run build` to compile and link this checkout at `~/.local/bin/haxo`. This replaces any existing file at that path. Make sure `~/.local/bin` is on your `PATH` and run `haxo --help` in a new terminal.
 
-| Variable | Effect |
-|---|---|
-| `HAXFORD_VERSION=v0.1.0` | install a specific release instead of the latest |
-| `HAXFORD_INSTALL_DIR=<dir>` | install somewhere other than `~/.local/bin` |
-| `HAXFORD_NO_MODIFY_PATH=1` | never touch your shell rc files |
-| `HAXFORD_FORCE=1` | reinstall even if the current version is already present |
+<details>
+<summary>Install a published build on macOS or Linux</summary>
 
-To uninstall, delete the binary: `rm ~/.local/bin/haxford`.
+See [releases](https://github.com/Haxford/Haxo-Agent/releases) for available binaries. To install a release from this checkout, review the [installer](install.sh) and run `bash install.sh`. It checks the download's SHA-256 checksum and installs to `~/.local/bin`. A release may differ from the source preview.
 
-### Build from source
+</details>
 
-Requires [Bun](https://bun.sh) >= 1.2:
+## First run
 
-```bash
-git clone https://github.com/Haxford/Haxford-agent.git && cd Haxford-agent
-bun install
-bun run compile          # build the standalone ./haxford binary
-ln -s "$PWD/haxford" ~/.local/bin/haxford   # put it on PATH
-```
+Run `haxo` in the directory you want to work in. If the project has no model yet, the picker opens automatically.
 
-## Quickstart
+1. **Choose a provider.** Type part of its name, such as `openrouter`, and press **Enter**.
+2. **Connect if prompted.** Paste your API key and press **Enter** to save. If Haxo finds credentials, it skips this step. For a local model, start Ollama or llama.cpp first.
+3. **Choose a model.** Filter by name or ID and press **Enter**. Haxo remembers the model for this directory. Type `/` for commands or ask your first question.
 
-Set a provider key, or reuse one already in opencode's auth store (`~/.local/share/opencode/auth.json` — haxford reads it read-only):
+**Already connected?** Open `/models` and type a model name. Press **Tab** to browse providers or **Shift+Tab** to cycle through connected ones. For local models, Haxo reads the list from Llama or Ollama. If you start the server after Haxo, press **Ctrl+R** in its model list.
 
-```bash
-export ANTHROPIC_API_KEY="sk-..."   # or OPENROUTER_API_KEY, OPENAI_API_KEY, …
-```
+Try *“Where does a request enter this project, and which test would you run first?”*
 
-Then run it in a project directory:
+| When you want to… | Use |
+| --- | --- |
+| Explore before making edits | `haxo --mode plan` |
+| Switch models or replace a key | `/models` or `/connect` |
+| Return to a conversation | `haxo -c` for the latest, `/sessions` to search |
+| Stream a result to stdout | `haxo -p "Summarize the staged diff"` |
+| Interrupt a turn or close a menu | **Esc** |
+| See shortcuts or quit | `/help` or `/exit` |
 
-```bash
-haxford                          # open the TUI in this directory
-haxford "explain src/index.ts"   # start with an initial prompt
-haxford -c                       # resume the most recent session here
-haxford --agent reviewer         # use a named agent from .haxford/agents/
-haxford -m openrouter/z-ai/glm-5.2   # pick a model for this run
-haxford update                   # check and install the latest prebuilt binary
-```
+**What gets saved?** The picker writes the model ID to `.haxo/state.json`. Keys entered in setup go to your global config, normally `~/.config/haxo/haxo.json`, in plain text with owner-only permissions. Saving a key does not test it with the provider. You can also use [environment variables](docs/environment-variables.md).
 
-Type a request and press Enter. The model streams its reply; tool calls run inline. Mutating actions (`write`, `edit`, `bash`) prompt a confirmation — press `a` to allow once, `l` to always allow, or `d` to deny. Run `/help` any time for in-app help.
-
-For the full first-run flow, see [Getting started](docs/getting-started.md).
+Haxo runs with your user permissions. Review [tool permissions](docs/permissions.md) before enabling automatic actions. Even with local inference, startup can contact the public model catalog. See [security and network access](docs/security.md).
 
 ## Documentation
 
-| Page | What it covers |
-|---|---|
-| [Getting started](docs/getting-started.md) | Install, first run, what you see on screen |
-| [Using haxford](docs/usage.md) | CLI reference, interactive mode, context files, print mode |
-| [Tools](docs/tools.md) | All ten built-in tools, their limits, and defaults |
-| [Providers](docs/providers.md) | All eight providers, auth precedence, `/connect`, model spec format |
-| [Permissions](docs/permissions.md) | Modes, rule syntax, compound commands, always-allow persistence |
-| [Commands](docs/commands.md) | Slash command reference, autocomplete, keybindings |
-| [Extending](docs/extending.md) | Skills, extensions (commands/tools/hooks), themes, `/reload` |
-| [Configuration](docs/configuration.md) | Config files, merge rules, annotated example |
-| [Sessions](docs/sessions.md) | Storage layout, resume, fork, compaction |
-| [Session format](docs/session-format.md) | JSONL transcript schema and entry types |
-| [Security](docs/security.md) | Trust model, key handling, vulnerability reporting |
-| [Environment variables](docs/environment-variables.md) | Every variable haxford reads, in one place |
-| [Architecture](docs/architecture.md) | Loop → events → store, contracts, contributing |
+| | |
+| --- | --- |
+| **Using Haxo** | [CLI and keyboard](docs/usage.md) · [Commands](docs/commands.md) · [Sessions](docs/sessions.md) · [Troubleshooting](docs/troubleshooting.md) |
+| **Setting up a project** | [Providers](docs/providers.md) · [Configuration](docs/configuration.md) · [Tools](docs/tools.md) · [Skills and extensions](docs/extending.md) |
+| **Working on Haxo** | [Architecture](docs/architecture.md) · [Decisions](docs/decisions/README.md) · [Session format](docs/session-format.md) · [Testing](docs/development/testing.md) |
 
-## How it works
-
-A single-process agent loop: system prompt + history + tool schemas → stream from the model → execute tool calls (each gated by the permission engine) → feed results back → repeat until the model stops calling tools. All visible state changes are emitted as `AgentEvent`s; the Ink TUI reduces them into render state. See [Architecture](docs/architecture.md) for the full picture.
-
-## Status & limits
-
-Single-process by design — no MCP support yet. Image input is not supported; only text parts are sent to the model. There is no built-in sandboxing; haxford runs with the permissions of the user and process that launched it. Read [Security](docs/security.md) before running it in `auto` mode or against an unfamiliar checkout.
-
-## Contributing
-
-Issues and pull requests are welcome. [`AGENTS.md`](AGENTS.md) is the convention contract: strict TypeScript that passes `bun run typecheck`, Bun runtime APIs over Node equivalents, small modules, and tests via `bun test`. See [Architecture](docs/architecture.md#contributing) for the short version and the source layout.
-
-```bash
-bun install
-bun test            # run all tests
-bun run typecheck   # must be clean before any change lands
-```
-
-## License
-
-[MIT](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Report a vulnerability](SECURITY.md) · [MIT license](LICENSE)

@@ -305,11 +305,11 @@ describe("Slash autocomplete: matchCommands", () => {
     // slash offers everything", which is the actual contract, and adding a
     // command should not need a number here edited to match.
     expect(matchCommands("/").length).toBe(COMMANDS.length)
-    expect(matchCommands("/m").map((r) => r.command)).toEqual(["/model", "/mode"])
+    expect(matchCommands("/m").map((r) => r.command)).toEqual(["/models", "/mode"])
   })
   test("case-insensitive", () => {
     expect(matchCommands("/HELP").map((r) => r.command)).toEqual(["/help"])
-    expect(matchCommands("/Mo").map((r) => r.command)).toEqual(["/model", "/mode"])
+    expect(matchCommands("/Mo").map((r) => r.command)).toEqual(["/models", "/mode"])
   })
   test("no match -> []", () => {
     expect(matchCommands("/zzz")).toEqual([])
@@ -318,13 +318,13 @@ describe("Slash autocomplete: matchCommands", () => {
   test("fuzzy subsequence fallback finds commands when no prefix matches", () => {
     expect(matchCommands("/hlp").map((r) => r.command)).toEqual(["/help"])
     const fuzzy = matchCommands("/mde").map((r) => r.command)
-    expect(fuzzy).toContain("/model")
+    expect(fuzzy).toContain("/models")
     expect(fuzzy).toContain("/mode")
   })
 
   test("prefix hits keep their order and short-circuit the fuzzy pass", () => {
     // "/m" prefix-matches; fuzzy extras must not leak in.
-    expect(matchCommands("/m").map((r) => r.command)).toEqual(["/model", "/mode"])
+    expect(matchCommands("/m").map((r) => r.command)).toEqual(["/models", "/mode"])
   })
 })
 
@@ -341,7 +341,7 @@ describe("Slash autocomplete: takesArg / NO_ARG_COMMANDS", () => {
     expect(takesArg("/help")).toBe(false)
     expect(takesArg("/exit")).toBe(false)
     expect(takesArg("/connect")).toBe(false)
-    expect(takesArg("/model")).toBe(true)
+    expect(takesArg("/models")).toBe(false)
     expect(takesArg("/mode")).toBe(true)
     expect(takesArg("/init")).toBe(true)
   })

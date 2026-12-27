@@ -260,7 +260,7 @@ Usage:
 
       const decision = await ctx.askPermission({
         tool: "edit",
-        args: { filePath: path },
+        args: { ...args, filePath: path },
         title: `Edit ${path}${totalReplaced > 1 ? ` (${totalReplaced} occurrences)` : ""}`,
         sessionID: ctx.sessionID,
       })

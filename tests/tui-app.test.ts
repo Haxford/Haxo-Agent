@@ -6,7 +6,7 @@ import { HaxoApp, HELP_TEXT, isExactCommandMatch, parseSlashCommand, type SlashA
 import { createApprovalBridge } from "../src/tui/approval.ts"
 import { Composer, type ComposerHandle } from "../src/tui/components/Composer.tsx"
 import { ConnectDialog } from "../src/tui/components/ConnectDialog.tsx"
-import { ModelPicker, type ProviderCatalogEntry } from "../src/tui/components/ModelPicker.tsx"
+import { ModelPicker, type ModelOption, type ProviderCatalogEntry } from "../src/tui/components/ModelPicker.tsx"
 import { SlashAutocomplete } from "../src/tui/components/SlashAutocomplete.tsx"
 import { COMMANDS } from "../src/tui/components/HelpPanel.tsx"
 import { createTuiStore } from "../src/tui/store.ts"
@@ -20,7 +20,8 @@ function flush(ms = 30): Promise<void> {
 /** Minimal host wiring for render tests. */
 function mount(overrides: {
   model?: string
-  models?: string[]
+  models?: string[] | ModelOption[]
+  initialDraft?: string
   mode?: "build" | "auto" | "plan"
   onAbort?: () => void
   onModelChange?: (s: string) => void
@@ -43,6 +44,7 @@ function mount(overrides: {
     store,
     bridge,
     model,
+    initialDraft: overrides.initialDraft,
     mode: overrides.mode ?? "build",
     models: overrides.models ?? ["mock/demo", "anthropic/claude", "openai/gpt-4o"],
     onPrompt: (t) => { calls.prompts.push(t); },
@@ -62,6 +64,39 @@ function mount(overrides: {
 }
 
 describe("HaxoApp rendering + app-level input", () => {
+  test("a proposed edit has one approval prompt and is not shown as running", async () => {
+    const { inst, store, bridge } = mount()
+    store.dispatch({ type: "turn.start", turn: 1 })
+    const args = { filePath: "test.ts", oldString: "blue", newString: "violet" }
+    store.dispatch({ type: "message.updated", message: {
+      id: "a", role: "assistant", sessionID: "s", time: { created: 1 },
+      parts: [{ type: "tool", id: "t", callID: "c", tool: "edit",
+        state: { status: "running", input: args, time: { start: 1 } } }],
+    } })
+    const answer = bridge.askPermission({ sessionID: "s", tool: "edit", title: "Edit test.ts", args })
+    await flush()
+    expect(inst.lastFrame()).toContain("awaiting approval")
+    expect(inst.lastFrame()).not.toContain("running")
+    expect(inst.lastFrame()).toContain("+ violet")
+    inst.stdin.write("\x1b")
+    await flush()
+    expect(await answer).toBe("deny")
+    inst.unmount()
+  })
+
+  test("a repeated provider failure has one explanation and a way to recover", async () => {
+    const { store, inst } = mount()
+    const error = "Unsupported model for this account"
+    store.dispatch({ type: "message.updated", message: {
+      id: "a", role: "assistant", sessionID: "s", parts: [], error, time: { created: 1 },
+    } })
+    store.dispatch({ type: "error", message: error })
+    await flush()
+    expect(inst.lastFrame()?.split(error)).toHaveLength(2)
+    expect(inst.lastFrame()).toContain("/models")
+    inst.unmount()
+  })
+
   test("a fresh install tips the user toward /connect; a chosen model clears it", () => {
     // Without a host connect hook the guided flow cannot run — the tip is the
     // fallback.
@@ -75,20 +110,64 @@ describe("HaxoApp rendering + app-level input", () => {
     withModel.inst.unmount()
   })
 
-  test("guided first run opens connect at startup when a host hook exists", () => {
-    const connected: { provider: string; key: string; url?: string }[] = []
-    const { inst } = mount({
-      model: "",
-      providerCatalog: [
-        { name: "anthropic", connected: false },
-        { name: "openai", connected: false },
-      ],
-      onConnectProvider: (provider, key, url) => connected.push({ provider, key, url }),
+  test("first run with a credential goes directly to models and preserves the CLI draft", async () => {
+    const { inst, calls } = mount({
+      model: "", initialDraft: "explain this project",
+      models: ["mock/demo"],
+      providerCatalog: [{ name: "mock", connected: true }],
+      onConnectProvider: () => { throw new Error("unexpected re-key") },
     })
-    const frame = inst.lastFrame() ?? ""
-    // The dialog is already up — the user never has to discover /connect.
-    expect(frame).toContain("connect a provider")
-    expect(frame).not.toContain("Tip:")
+    expect(inst.lastFrame()).toContain("Choose a provider")
+    inst.stdin.write("\r")
+    await flush()
+    expect(inst.lastFrame()).toContain("mock · models")
+    inst.stdin.write("\r")
+    await flush()
+    expect(calls.model).toEqual(["mock/demo"])
+    expect(calls.prompts).toEqual([])
+    expect(inst.lastFrame()).toContain("explain this project")
+    inst.unmount()
+  })
+
+  test("provider setup waits for save, keeps the key masked on failure and allows retry", async () => {
+    let attempts = 0
+    const save = Promise.withResolvers<void>()
+    const models = [{ spec: "openrouter/z-ai/glm-5.3-flash", available: false }]
+    const { inst, element, calls } = mount({
+      model: "", models,
+      providerCatalog: [{ name: "openrouter", connected: false }],
+      onConnectProvider: async () => {
+        if (++attempts === 1) throw new Error("private-dummy")
+        await save.promise
+      },
+    })
+    for (const key of ["router", "\r", "\r"]) {
+      inst.stdin.write(key)
+      await flush()
+    }
+    expect(attempts).toBe(0)
+    expect(inst.lastFrame()).toContain("Paste an API key")
+    inst.stdin.write("private-dummy")
+    await flush()
+    inst.stdin.write("\r")
+    await flush()
+    expect(inst.lastFrame()).toContain("Could not save")
+    expect(inst.lastFrame()).not.toContain("private-dummy")
+    inst.stdin.write("\r")
+    await flush()
+    expect(inst.lastFrame()).toContain("saving openrouter")
+    expect(inst.lastFrame()).not.toContain("a live request")
+    inst.stdin.write("\r")
+    await flush()
+    expect(attempts).toBe(2)
+    models[0]!.available = true
+    inst.rerender(element(""))
+    save.resolve()
+    await flush()
+    expect(inst.lastFrame()).toContain("openrouter · models")
+    inst.stdin.write("\r")
+    await flush()
+    expect(calls.model).toEqual(["openrouter/z-ai/glm-5.3-flash"])
     inst.unmount()
   })
 
@@ -105,12 +184,11 @@ describe("HaxoApp rendering + app-level input", () => {
     inst.unmount()
   })
 
-  test("initial render shows the geometric-H header and the footer", () => {
+  test("initial render shows the wordmark and the footer", () => {
     const { inst } = mount()
     const frame = inst.lastFrame() ?? ""
-    // Header: H glyph, name+version, the three shortcuts, the two keys.
     expect(frame).toContain("haxo v")
-    expect(frame).toContain("\u2560\u2550\u2563") // ╠═╣ crossbar
+    expect(frame).toContain("██▄▄▄▄██")
     expect(frame).toContain("esc interrupt")
     expect(frame).toContain("/model")
     expect(frame).toContain("/sessions")
@@ -119,9 +197,6 @@ describe("HaxoApp rendering + app-level input", () => {
     expect(frame).not.toContain("~/.haxo/EXTENDING.md")
     // Footer: what is answering.
     expect(frame).toContain("demo")
-    // No ASCII art: the wordmark line is plain text.
-    expect(frame).not.toContain("\u2588")
-    expect(frame).not.toContain("\u2580")
   })
 
   test("the footer is the last line, below the composer and its rules", () => {
@@ -220,7 +295,7 @@ describe("HaxoApp rendering + app-level input", () => {
     expect(frame).toContain("bash")
     expect(frame).toContain("rm -rf /") // subject + title
     expect(frame).toContain("[a] allow once")
-    expect(frame).toContain("[l] always (this session)")
+    expect(frame).toContain("[l] allow matching")
     expect(frame).toContain("[d] deny")
   })
 
@@ -305,10 +380,9 @@ describe("parseSlashCommand", () => {
     expect(a.text.length).toBeLessThan(4000)
   })
 
-  test("/mode with no arg cycles build -> auto -> plan -> build", () => {
-    expect(parseSlashCommand("/mode", "build")).toEqual({ kind: "mode", mode: "auto" })
-    expect(parseSlashCommand("/mode", "auto")).toEqual({ kind: "mode", mode: "plan" })
-    expect(parseSlashCommand("/mode", "plan")).toEqual({ kind: "mode", mode: "build" })
+  test("/mode offers a choice and both model spellings open the picker", () => {
+    expect(parseSlashCommand("/mode", "build")).toEqual({ kind: "chooseMode" })
+    expect(parseSlashCommand("/models", "build")).toEqual(parseSlashCommand("/model", "build"))
   })
 
   test("/mode with a valid arg sets the mode directly", () => {
@@ -397,7 +471,7 @@ describe("SlashAutocomplete popup", () => {
   })
 
   test("with a typed prefix the command text stays whole (emphasis is colour only)", () => {
-    const matches = COMMANDS.filter((c) => c.command === "/model")
+    const matches = COMMANDS.filter((c) => c.command === "/models")
     for (const typed of ["/mo", "/MODE", undefined]) {
       const inst = renderFixed(
         React.createElement(SlashAutocomplete, { matches, cursor: 0, typed }),
@@ -500,15 +574,37 @@ describe("slash popup interaction (input stays live)", () => {
     inst.unmount()
   })
 
-  test("exact /mode cycles mode while Tab on /mo only completes /model", async () => {
+  test("exact /mode shows the choices and exact /models still shows the command", async () => {
     const { inst, calls } = mount()
-    for (const key of ["/mode", "\r", "/mo", "\t"]) {
+    inst.stdin.write("/mode")
+    await flush()
+    for (const name of ["build", "plan", "auto"]) expect(inst.lastFrame()).toContain("/mode " + name)
+    expect(calls.mode).toEqual([])
+    for (const key of ["\x1b[B", "\r", "/mo", "\t"]) {
       inst.stdin.write(key)
       await flush()
     }
-    expect(calls.mode).toEqual(["auto"])
-    expect(composerLine(inst.lastFrame() ?? "")).toContain("/model")
+    expect(calls.mode).toEqual(["plan"])
+    expect(composerLine(inst.lastFrame() ?? "")).toContain("/models")
+    expect(inst.lastFrame()).toContain("switch the active model")
     expect(inst.lastFrame()).not.toContain("search provider")
+    inst.unmount()
+  })
+
+  test("the models panel searches across providers and clears an empty result", async () => {
+    const { inst, calls } = mount({
+      model: "codex/atlas", models: ["codex/atlas", "llamacpp/lfm-demo"],
+      providerCatalog: [{ name: "codex", connected: true }, { name: "llamacpp", connected: true }],
+      onConnectProvider: () => {},
+    })
+    for (const key of ["/models", "\r"]) { inst.stdin.write(key); await flush() }
+    expect(inst.lastFrame()).toContain("All models")
+    expect(inst.lastFrame()).toContain("lfm-demo")
+    inst.stdin.write("missing")
+    await flush()
+    expect(inst.lastFrame()).toContain("ctrl+u clear")
+    for (const key of ["\x15", "lfm", "\r"]) { inst.stdin.write(key); await flush() }
+    expect(calls.model).toEqual(["llamacpp/lfm-demo"])
     inst.unmount()
   })
 
@@ -634,6 +730,35 @@ describe("slash popup interaction (input stays live)", () => {
 })
 
 describe("ModelPicker two-level render", () => {
+  test("offline Llama retries without setup, and the live row selects the full ID", async () => {
+    const spec = "llamacpp/org/LFM3-Omni-GGUF:Q8_0"
+    const events: string[] = []
+    const view = (available: boolean) => React.createElement(ModelPicker, {
+      models: [{ spec, available }],
+      current: "",
+      providerCatalog: [{ name: "llamacpp", connected: available, localStatus: available ? "live" : "offline" }],
+      onSelect: (id: string) => { events.push(id) },
+      onProviderConnect: () => { events.push("setup") },
+      onRefresh: (provider?: string) => { events.push("retry " + provider) },
+      onCancel: () => {},
+    })
+    const inst = renderFixed(view(false))
+    inst.stdin.write("\r")
+    await flush()
+    expect(inst.lastFrame()).toContain("offline")
+    inst.stdin.write("\r")
+    await flush()
+    expect(events).toEqual(["retry llamacpp"])
+    inst.rerender(view(true))
+    await flush()
+    expect(inst.lastFrame()).toContain("LFM3-Omni")
+    expect(inst.lastFrame()).toContain("Q8_0")
+    inst.stdin.write("\r")
+    await flush()
+    expect(events).toEqual(["retry llamacpp", spec])
+    inst.unmount()
+  })
+
   // Level 1: connected providers listed; the active model's provider
   // is connected; unconnected catalog providers are dimmed.
   const models = [
@@ -671,7 +796,7 @@ describe("ModelPicker two-level render", () => {
     expect(frame).toContain("2 models")
     // Unconnected catalog providers are present too.
     expect(frame).toContain("openai")
-    expect(frame).toContain("unconnected")
+    expect(frame).toContain("API key")
     // The connect row at the bottom.
     expect(frame).toContain("+ connect a provider")
     // Two-level nav hint in the footer.

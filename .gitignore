@@ -1,5 +1,8 @@
 dist/
 haxo
 .haxo/settings.local.json
+.haxo/state.json
+.haxford/state.json
 *.log
 node_modules/
+.DS_Store

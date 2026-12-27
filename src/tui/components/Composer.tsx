@@ -165,6 +165,10 @@ export function Composer({
   useInput((input, key) => {
     if (disabled) return
 
+    if (key.ctrl && input === "u") {
+      applyEdit(EMPTY_EDITOR)
+      return
+    }
     if (popupActive) {
       // Popup-priority keys only. Everything else falls through to the editor
       // below: while the popup is up the input line stays live and feeds the
@@ -287,9 +291,9 @@ export function Composer({
         its own <Text>, so the area between the rules expands on its own as
         the buffer wraps or gains lines, with no height to keep in sync.
       */}
-      <Rule />
+      <Rule color={glyph} />
       <Box paddingLeft={1} gap={1}>
-        <Text color={disabled ? theme.muted : glyph}>{disabled ? "•" : "›"}</Text>
+        <Text bold color={disabled ? theme.muted : glyph}>{disabled ? "•" : "›"}</Text>
         <Box flexGrow={1} flexDirection="column">
           {isEmpty ? (
             <Text>
@@ -328,7 +332,7 @@ export function Composer({
       </Box>
       <Box flexDirection="row">
         <Box flexGrow={1} flexDirection="column">
-          <Rule />
+          <Rule color={glyph} />
         </Box>
         <Text bold color={glyph}>{" "}{mode}</Text>
       </Box>

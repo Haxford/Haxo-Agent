@@ -601,8 +601,11 @@ function pathTrusted(
   return patterns.some((raw) => {
     const pattern = raw.trim()
     if (pattern === "") return false
-    // A directory written without a wildcard trusts everything beneath it.
-    const expanded = pattern.endsWith("/") ? `${pattern}**` : pattern
+    // A directory written without a wildcard trusts everything beneath it —
+    // both the trailing-slash form and the bare-name form ("src" means "src/").
+    let expanded = pattern
+    if (pattern.endsWith("/")) expanded = `${pattern}**`
+    else if (!pattern.includes("*") && !pattern.includes("/")) expanded = `${pattern}/**`
     return candidates.some((candidate) => matches(expanded, candidate, false))
   })
 }
@@ -665,6 +668,8 @@ export interface AskHandlerOptions {
    * Omit for unscoped auto mode, which allows everything a rule does not deny.
    */
   trust?: TrustConfig
+  /** Resolve relative trust paths without enabling persistent grants. */
+  trustRoot?: string
   /**
    * Called only when evaluation lands on ask (build mode). May be sync or
    * async; the result is awaited either way.
@@ -779,6 +784,12 @@ export function suggestPatterns(request: PermissionRequest): string[] {
     if (seen.size >= MAX_SUGGESTED_PATTERNS) break
   }
   return [...seen]
+}
+
+/** Show exactly the match that an "always" answer would remember. */
+export function approvalPatterns(request: PermissionRequest, rules?: PermissionRules): string[] {
+  const { pattern } = resolveAction(rules, request.tool, subjectOf(request))
+  return pattern ? [pattern] : suggestPatterns(request)
 }
 
 interface LocalSettings {
@@ -912,7 +923,7 @@ export function createAskHandler(
       // explicit `allow` rule and the read-only tool defaults still stand
       // while an unlisted edit or command prompts.
       if (!hasTrustScope(opts.trust)) return "allow"
-      if (isTrustedAction(opts.trust, tool, subject, opts.cwd)) return "allow"
+      if (isTrustedAction(opts.trust, tool, subject, opts.trustRoot ?? opts.cwd)) return "allow"
     }
 
     if (opts.mode === "plan") {

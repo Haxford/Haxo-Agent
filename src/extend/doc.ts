@@ -203,7 +203,7 @@ can act on a message and cannot act on a stack trace.
 Rejected registrations (and why you would see one):
 
 - A tool id that collides with a built-in or another extension. Built-ins win.
-- A command name that collides with a built-in (\`/help\`, \`/model\`, \`/connect\`,
+- A command name that collides with a built-in (\`/help\`, \`/models\`, \`/connect\`,
   \`/sessions\`, \`/compact\`, \`/init\`, \`/mode\`, \`/clear\`, \`/exit\`, \`/reload\`).
 - \`parameters\` that is not a zod schema, or \`execute\` that is not a function.
 

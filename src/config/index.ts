@@ -1,6 +1,6 @@
 import path from "node:path"
 import { existsSync } from "node:fs"
-import { stat } from "node:fs/promises"
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import { initContextPath } from "../extend/paths.ts"
 import { invalidateSecretCache } from "./secrets.ts"
 import { LOCAL_SETTINGS_FILE } from "../permission/engine.ts"
@@ -412,13 +412,10 @@ async function loadStandingContext(cwd: string): Promise<string | undefined> {
   const sources = [
     initContextPath(),
     path.join(cwd, "AGENTS.md"),
-    // The pre-rebrand context file is still read when the new one is absent.
-    ...(existsSync(path.join(cwd, PROJECT_CONTEXT_FILE)) ||
-      existsSync(path.join(cwd, ".haxfordcontext"))
-      ? [path.join(cwd, PROJECT_CONTEXT_FILE), path.join(cwd, ".haxfordcontext")].filter((f) =>
-          existsSync(f),
-        )
-      : [path.join(cwd, PROJECT_CONTEXT_FILE)]),
+    // The pre-rebrand context file is still read when the new one is absent
+    // (readOptionalText skips missing files itself — no pre-filtering needed).
+    path.join(cwd, PROJECT_CONTEXT_FILE),
+    path.join(cwd, ".haxfordcontext"),
   ]
 
   const sections: string[] = []
@@ -494,7 +491,7 @@ export async function loadConfig(cwd: string): Promise<LoadedConfig> {
 
 /**
  * Persist a provider credential to the global config file (never the project
- * config - that risks accidental commits). The file is chmod 600 after write.
+ * config - that risks accidental commits). Write privately before replacing the original.
  */
 export async function saveGlobalProviderCredential(
   provider: string,
@@ -504,18 +501,24 @@ export async function saveGlobalProviderCredential(
   // Writes always go to the new location; the legacy file is only ever read
   // (see globalConfigFile), so a first save migrates the data forward.
   const file = path.join(configDir(), "haxo.json")
-  const existing = await readJsonFile(globalConfigFile())
-  const providers: Record<string, { apiKey?: string; baseURL?: string }> = {
-    ...(existing.providers ?? {}),
+  const source = globalConfigFile()
+  // A failed read must never turn a credential edit into a config reset.
+  const existing: Partial<HaxoConfigFile> = existsSync(source) ? await Bun.file(source).json() : {}
+  if (!existing || typeof existing !== "object" || Array.isArray(existing) ||
+      (existing.providers !== undefined && (!existing.providers ||
+       typeof existing.providers !== "object" || Array.isArray(existing.providers)))) {
+    throw new Error("Invalid global config")
   }
-  providers[provider] = {
-    ...providers[provider],
-    apiKey,
-    ...(baseURL !== undefined && baseURL.trim() !== "" ? { baseURL } : {}),
+  const providers = { ...existing.providers }
+  providers[provider] = { ...providers[provider], apiKey, baseURL }
+  await mkdir(configDir(), { recursive: true, mode: 0o700 })
+  const tmp = file + "." + crypto.randomUUID()
+  try {
+    await writeFile(tmp, JSON.stringify({ ...existing, providers }, null, 2) + "\n", { mode: 0o600, flag: "wx" })
+    await rename(tmp, file)
+  } finally {
+    await rm(tmp, { force: true })
   }
-  await Bun.write(file, JSON.stringify({ ...existing, providers }, null, 2) + "\n")
-  const fs = await import("node:fs")
-  fs.chmodSync(file, 0o600)
   // The new key must be redactable from tool output straight away.
   invalidateSecretCache()
 }

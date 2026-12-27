@@ -4,7 +4,7 @@ import React from "react"
 import type { ImagePart, Message, Part, ReasoningPart, TextPart, ToolPart } from "../../types/message.ts"
 import { separatorBefore } from "../layout.ts"
 import { railProps, theme } from "../theme.ts"
-import { COLLAPSED_DIFF_LINES, DiffView, isDiffLike, MAX_DIFF_LINES } from "./Diff.tsx"
+import { changePreview, COLLAPSED_DIFF_LINES, DiffView, isDiffLike, MAX_DIFF_LINES } from "./Diff.tsx"
 import { Markdown } from "./Markdown.tsx"
 import { Spinner } from "./Spinner.tsx"
 
@@ -81,17 +81,27 @@ function toolOutput(part: ToolPart): string {
 /** A collapsed, one-line tool call. */
 function ToolRow({ part }: { part: ToolPart }): React.ReactElement {
   const { glyph, color } = toolGlyph(part.state)
-  const title =
-    part.state.status === "completed" ? part.state.title
-    : part.state.status === "error" ? part.state.error
-    : part.state.status === "running" ? `${part.tool}…`
-    : part.tool
-
+  const state = part.state
+  const input = state.status === "pending" ? {} : state.input
+  const subject = input.command ?? input.filePath ?? input.pattern ?? input.url
+  const done = state.status === "completed"
+  const rejected = done && state.output.startsWith("The user declined")
+  const failed = state.status === "error" || (done && /^Error(?: |:)/.test(state.output))
+  const label = rejected ? "declined" : failed ? "failed" : done ? "done" : state.status
+  const duration = done || state.status === "error" ? Math.max(0, state.time.end - state.time.start) : undefined
+  const path = typeof input.filePath === "string" ? input.filePath : undefined
+  const detail = path?.startsWith(process.cwd() + "/") ? path.slice(process.cwd().length + 1) :
+    typeof subject === "string" ? subject : done ? state.title : ""
+  const tone = rejected ? theme.warning : failed ? theme.error : color
   return (
-    <Box gap={1}>
-      {part.state.status === "running" ? <Spinner /> : <Text color={color}>{glyph}</Text>}
-      <Text color={color}>{part.tool}</Text>
-      <Text dimColor wrap="truncate-end">{title}</Text>
+    <Box gap={1} width="100%">
+      {state.status === "running" ? <Spinner /> : <Text color={tone}>{rejected ? "⊘" : failed ? "✗" : glyph}</Text>}
+      <Text bold color={theme.toolIcon}>{part.tool}</Text>
+      <Box flexGrow={1} flexBasis={0}>
+        <Text wrap="truncate-middle">{detail.replace(/[\p{C}]/gu, " ")}</Text>
+      </Box>
+      <Text color={tone}>{label}</Text>
+      {duration !== undefined && <Text color={theme.muted}>{duration < 1000 ? duration + "ms" : (duration / 1000).toFixed(1) + "s"}</Text>}
     </Box>
   )
 }
@@ -149,11 +159,13 @@ function ToolView({
   // A diff is rendered as a diff whether collapsed or not — it is the shape
   // that carries the meaning, so degrading it to grey text would lose more
   // than the lines saved.
-  if (isDiffLike(output)) {
+  const preview = part.state.status === "completed" && part.tool === "edit" && output.startsWith("Replaced ")
+    ? changePreview(part.tool, part.state.input) : ""
+  if (preview || isDiffLike(output)) {
     return (
       <ToolBlock part={part}>
         <DiffView
-          text={output}
+          text={preview || output}
           max={expanded ? MAX_DIFF_LINES : COLLAPSED_DIFF_LINES}
           compact={!expanded}
         />
@@ -204,7 +216,11 @@ export function TextBlock({ part, role }: { part: TextPart; role: Message["role"
       </Box>
     )
   }
-  return <Markdown text={part.text} />
+  return (
+    <Box flexDirection="column" {...railProps(theme.accent, false)} paddingLeft={1}>
+      <Markdown text={part.text} />
+    </Box>
+  )
 }
 
 function ReasoningBlock({ part }: { part: ReasoningPart }): React.ReactElement {
@@ -253,9 +269,11 @@ function ImageChip({ part }: { part: ImagePart }): React.ReactElement {
 
 export function MessageView({
   message,
+  awaitingTool,
   toolsExpanded = false,
 }: {
   message: Message
+  awaitingTool?: string
   /** Global tool-output expansion (ctrl+o). */
   toolsExpanded?: boolean
 }): React.ReactElement {
@@ -263,8 +281,10 @@ export function MessageView({
   // margin derived from whether the neighbours have bodies.
   let prevMultiline: boolean | undefined
   return (
-    <Box flexDirection="column" paddingLeft={2}>
+    <Box flexDirection="column" paddingLeft={2} width="100%">
       {message.parts.map((part) => {
+        // Until approval the dialog owns the action. Showing "running" here implies it already executed.
+        if (part.type === "tool" && part.tool === awaitingTool && part.state.status === "running") return null
         const multiline = partIsMultiline(part)
         const marginTop = separatorBefore(prevMultiline, multiline)
         prevMultiline = multiline
@@ -276,7 +296,11 @@ export function MessageView({
       })}
       {message.error !== undefined ? (
         <Box {...railProps(theme.error, false)} paddingLeft={1} marginTop={1}>
-          <Text color={theme.error} wrap="truncate-end">{message.error}</Text>
+          <Box flexDirection="column">
+            <Text color={theme.error} bold>Response failed</Text>
+            <Text>{message.error}</Text>
+            {/model|unsupported|not supported/i.test(message.error) && <Text color={theme.accent}>/models  choose another model</Text>}
+          </Box>
         </Box>
       ) : null}
     </Box>
@@ -292,6 +316,7 @@ export function messageIsMultiline(message: Message): boolean {
 }
 
 export interface TranscriptProps {
+  awaitingTool?: string
   messages: Message[]
   /** Optional dimmed system notices (newest last); rendered above the composer. */
   notices?: string[]
@@ -306,10 +331,10 @@ export interface TranscriptProps {
  * so this component re-renders at streaming rate over one message rather than
  * the whole history.
  */
-export function Transcript({ messages, notices, toolsExpanded = false }: TranscriptProps): React.ReactElement {
+export function Transcript({ messages, notices, awaitingTool, toolsExpanded = false }: TranscriptProps): React.ReactElement {
   let prevMultiline: boolean | undefined
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" width="100%">
       {messages.map((m) => {
         const multiline = messageIsMultiline(m)
         // A user turn always gets a blank line above it, whatever its
@@ -320,7 +345,7 @@ export function Transcript({ messages, notices, toolsExpanded = false }: Transcr
         prevMultiline = multiline
         return (
           <Box key={m.id} flexDirection="column" marginTop={marginTop}>
-            <MessageView message={m} toolsExpanded={toolsExpanded} />
+            <MessageView message={m} toolsExpanded={toolsExpanded} awaitingTool={awaitingTool} />
           </Box>
         )
       })}

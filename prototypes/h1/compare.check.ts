@@ -42,6 +42,19 @@ for (const runtime of ["vercel", "pi"] as const) {
     expect(budgeted.calls.map(c => c.input)).toEqual([7, null, 7])
   })
 
+  test(runtime + " | preserve a stricter caller cap and reject zero before dispatch", async () => {
+    const capped = await replay({ mode: "budgeted", callerCap: 64 })
+    expect(capped.outcome).toBe("end_turn")
+    expect(capped.calls.map(call => call.purpose)).toEqual(["turn", "summary", "turn"])
+    expect(capped.sent.map(body => body.max_tokens)).toEqual([64, 64, 64])
+    expect(capped.sent.every(body => body.max_completion_tokens === undefined)).toBe(true)
+
+    const invalid = await replay({ mode: "budgeted", callerCap: 0 })
+    expect(invalid.sent).toHaveLength(0)
+    expect(invalid.candidates).toHaveLength(1)
+    expect(invalid.failures).toContain("Invalid output cap")
+  })
+
   test(runtime + " | block oversized mandatory results, no second dispatch", async () => {
     const run = await replay({ mode: "budgeted", resultSize: 9000 })
     expect(run.outcome).toBe("error")

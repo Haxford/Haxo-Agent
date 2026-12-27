@@ -1,20 +1,23 @@
 # Environment variables
 
-Every environment variable haxford reads, grouped by purpose. haxford never requires a variable to be set — each has a fallback.
+Every environment variable haxo reads, grouped by purpose. haxo never requires a variable to be set — each has a fallback.
 
 ## Runtime
 
 | Variable | Effect |
 |---|---|
-| `HAXFORD_MODEL` | Fallback default model spec (`provider/model`) when [config](configuration.md) names no `model`. Lowest-priority override: `-m` and config both win. |
-| `HAXFORD_DATA_DIR` | Override the session data root. See [Sessions → storage layout](sessions.md#storage-layout). |
+| `HAXO_MODEL` | Last fallback for the model spec (`provider/model`): used only when the CLI, the named agent, the project and [config](configuration.md) name none. There is no built-in default after it. See [model resolution](usage.md#model-resolution). |
+| `HAXO_DATA_DIR` | Override the session data root. See [Sessions → storage layout](sessions.md#storage-layout). |
+| `HAXO_HOME` | Move the `~/.haxo` tree (skills, extensions, themes, `init.md`, `EXTENDING.md`). Mainly for tests and dotfile setups. |
+| `HAXO_THEME` | TUI theme name; wins over the `theme` config key. See [Extending → themes](extending.md#4-themes). |
+| `HAXO_NO_SYNC=1` | Turn off synchronized terminal output (mode 2026) when a terminal mishandles it. Any value other than empty or `0` turns it off. |
 
 Standard XDG variables are honored:
 
 | Variable | Effect |
 |---|---|
-| `XDG_CONFIG_HOME` | Base for global config; defaults effect: `~/.config/haxford/haxford.json`. |
-| `XDG_DATA_HOME` | Base for sessions/todos; defaults effect: `~/.local/share/haxford`. |
+| `XDG_CONFIG_HOME` | Base for global config; defaults effect: `~/.config/haxo/haxo.json`. |
+| `XDG_DATA_HOME` | Base for sessions/todos; defaults effect: `~/.local/share/haxo`. |
 
 ## Providers
 
@@ -31,12 +34,21 @@ API keys — see [Providers](providers.md) for the full auth precedence (config 
 | `MOONSHOT_API_KEY` | `moonshot` (alias `kimi`) |
 | `OPENCODE_API_KEY` | `opencode` (opencode zen) |
 
+Local llama.cpp servers are keyless; they take host and label settings instead:
+
+| Variable | Provider |
+|---|---|
+| `LLAMACPP_HOST` | llama.cpp endpoint. [Automatic discovery](providers.md#llamacpp-llama-server) uses port 9931 for desktop Llama or 8080 for standalone servers. |
+| `LLAMA_CPP_BASE_URL` | Alternate endpoint if `LLAMACPP_HOST` is unset. |
+| `LLAMA_ARG_PORT` | Local server port if neither host variable is set. |
+| `LLAMACPP_MODEL` | Add an explicit llama.cpp ID to the discovered list. |
+
 Credential-store overrides:
 
 | Variable | Effect |
 |---|---|
 | `OPENCODE_AUTH_PATH` | Override the opencode auth store path (default `~/.local/share/opencode/auth.json`). Read-only access. |
-| `CODEX_HOME` | Location of the codex auth file (default `~/.codex`; reads `auth.json` inside). |
+| `CODEX_HOME` | Directory containing `auth.json` and `models_cache.json`. Defaults to `~/.codex`. |
 | `CODEX_OAUTH_TOKEN_URL` | Override the codex OAuth token endpoint if it ever changes from the codex CLI's public value. |
 | `CODEX_OAUTH_CLIENT_ID` | Override the codex OAuth client id likewise. |
 
@@ -46,10 +58,11 @@ Only used by the one-line install script:
 
 | Variable | Effect |
 |---|---|
-| `HAXFORD_VERSION=v0.1.0` | Install a specific release instead of the latest. |
-| `HAXFORD_INSTALL_DIR=<dir>` | Install somewhere other than `~/.local/bin`. |
-| `HAXFORD_NO_MODIFY_PATH=1` | Never touch your shell rc files. |
-| `HAXFORD_FORCE=1` | Reinstall even if the current version is already present. |
+| `HAXO_VERSION=v0.1.0` | Install a specific release instead of the latest. |
+| `HAXO_INSTALL_DIR=<dir>` | Install somewhere other than `~/.local/bin`. |
+| `HAXO_NO_MODIFY_PATH=1` | Never touch your shell rc files. |
+| `HAXO_FORCE=1` | Reinstall even if the current version is already present. |
+| `HAXO_REPO=<owner/repo>` | Download releases from a different GitHub repository (default `Haxo/Haxo-agent`). |
 
 ## Next
 
