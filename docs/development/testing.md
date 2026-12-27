@@ -18,7 +18,7 @@ bun run typecheck                     # must pass before a change is complete
 | Location | Contents |
 |---|---|
 | `tests/*.test.ts` | One file per area: the agent loop, each tool, the permission engine, the TUI, sessions, configuration, extensions. |
-| `tests/security-audit.test.ts`, `tests/security-audit-round2.test.ts` | One test per fixed security finding, written as the attack it prevents. [`SECURITY_AUDIT.md`](../../SECURITY_AUDIT.md) lists the findings. |
+| `tests/security-audit.test.ts`, `tests/security-audit-round2.test.ts` | One test per fixed security finding, written as the attack it prevents. [The security audit](security-audit.md) lists the findings. |
 | `tests/fixtures/` | Fake MCP servers used by the MCP client tests. |
 | `tests/helpers/ink.ts` | A deterministic Ink renderer for TUI tests. It sets the terminal width and height itself, so a TUI test does not depend on the terminal that runs it. |
 | `src/budget/request.test.ts` | Tests placed next to the code they cover. This is the exception: the request-budget calculator is a prototype that lives outside the directories `AGENTS.md` assigns. |

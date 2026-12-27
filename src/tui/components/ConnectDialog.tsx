@@ -1,5 +1,5 @@
 import { Box, Text, useInput } from "ink"
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useMemo, useState } from "react"
 
 import type { ProviderCatalogEntry } from "./ModelPicker.tsx"
 import { Spinner } from "./Spinner.tsx"
@@ -13,7 +13,6 @@ const DEFAULT_BASE_URL: Record<string, string> = {
   anthropic: "",
   openai: "",
   openrouter: "https://openrouter.ai/api/v1",
-  ollama: "http://localhost:11434/v1",
   zai: "https://api.z.ai/api/paas/v4",
   moonshot: "https://api.moonshot.ai/v1",
   opencode: "https://opencode.ai/zen/v1",
@@ -92,72 +91,61 @@ export function ConnectDialog({
     initialProvider !== undefined && known ? initialProvider : "",
   )
   const [apiKey, setApiKey] = useState<string>("")
-  const [baseURL, setBaseURL] = useState<string>("")
+  const [baseURL, setBaseURL] = useState(() => DEFAULT_BASE_URL[provider] ?? "")
   const [field, setField] = useState<Field>("key")
+  const [busy, setBusy] = useState<"verifying" | "saving">()
+  const [error, setError] = useState<string>()
+  const [canSaveOffline, setCanSaveOffline] = useState(false)
   const [cursor, setCursor] = useState(0)
-  // While a verification request is in flight the form is replaced by a
-  // "verifying…" state and all input is ignored until it resolves.
-  const [verifying, setVerifying] = useState(false)
-  // A non-empty error string surfaces a failed verification inline, under the
-  // form fields, so the user can read why and re-edit without restarting.
-  const [error, setError] = useState<string | undefined>(undefined)
+  const rows = useMemo(() => [...providerCatalog].sort((a, b) =>
+    Number(a.connected) - Number(b.connected) || a.name.localeCompare(b.name)
+  ), [providerCatalog])
+  const safeCursor = Math.max(0, Math.min(cursor, rows.length - 1))
 
-  // Unconnected providers first (the common case: adding a new provider),
-  // then connected ones; alphabetical within each tier.
-  const rows = useMemo(() => {
-    return [...providerCatalog].sort((a, b) => {
-      if (a.connected !== b.connected) return a.connected ? 1 : -1
-      return a.name < b.name ? -1 : a.name > b.name ? 1 : 0
-    })
-  }, [providerCatalog])
-  const safeCursor = rows.length === 0 ? 0 : Math.min(cursor, rows.length - 1)
-
-  // Pre-fill the base URL field when the provider is chosen.
-  useEffect(() => {
-    if (stage === "form" && provider.length > 0) {
-      const def = DEFAULT_BASE_URL[provider]
-      if (def !== undefined && baseURL === "") setBaseURL(def)
-    }
-  }, [stage, provider, baseURL])
-
-  /** Accept the form: verify (if configured) then onConnect, or save directly. */
-  const accept = useCallback(() => {
-    // A keyless local daemon connects with an empty key field; anything else
-    // must carry a key before verification is worth a request.
-    if (apiKey.trim().length === 0 && !KEYLESS.has(provider)) return
-    const url = baseURL.trim().length > 0 ? baseURL.trim() : undefined
+  async function accept(offline = false) {
     const key = apiKey.trim()
-
-    if (verifyProviderKey === undefined) {
-      onConnect(provider, key, url)
+    const url = baseURL.trim() || undefined
+    setCanSaveOffline(false)
+    if (!key && !KEYLESS.has(provider)) {
+      setError("Paste an API key before saving.")
       return
     }
-    setVerifying(true)
+    if (url) {
+      const parsed = URL.parse(url)
+      if (!parsed || parsed.username || parsed.password || parsed.search || parsed.hash ||
+          !(parsed.protocol === "https:" || (parsed.protocol === "http:" &&
+            ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)))) {
+        setError("Use HTTPS or a local HTTP address without credentials or query parameters.")
+        return
+      }
+    }
     setError(undefined)
-    void verifyProviderKey(provider, key, url)
-      .then((result: VerifyResult) => {
-        if (result.ok) {
-          onConnect(provider, key, url)
+    try {
+      if (verifyProviderKey && !offline) {
+        setBusy("verifying")
+        const result = await verifyProviderKey(provider, key, url)
+        if (!result.ok) {
+          setError(key ? result.error.replaceAll(key, "•••") : result.error)
+          setCanSaveOffline(true)
           return
         }
-        // Stay in the form so the user can fix the key and retry.
-        setVerifying(false)
-        setError(result.error)
-      })
-      .catch((err: unknown) => {
-        setVerifying(false)
-        setError(err instanceof Error ? err.message : String(err))
-      })
-  }, [apiKey, baseURL, onConnect, provider, verifyProviderKey])
+      }
+      setBusy("saving")
+      await onConnect(provider, key, url)
+    } catch {
+      setError("Could not save. Check the global config file and its permissions.")
+    } finally {
+      setBusy(undefined)
+    }
+  }
 
   useInput((input, key) => {
-    // While verifying, the request owns the turn; ignore all keys until it
-    // resolves (it has its own 10s timeout, so this never blocks indefinitely).
-    if (verifying) return
+    if (busy) return
 
     if (key.escape) {
-      if (stage === "form") {
+      if (stage === "form" && !known) {
         setStage("provider")
+        setCanSaveOffline(false)
         setApiKey("")
         setBaseURL("")
         setField("key")
@@ -178,6 +166,7 @@ export function ConnectDialog({
         const row = rows[safeCursor]
         if (row !== undefined) {
           setProvider(row.name)
+          setBaseURL(DEFAULT_BASE_URL[row.name] ?? "")
           setStage("form")
           setField("key")
           setError(undefined)
@@ -186,23 +175,18 @@ export function ConnectDialog({
       return
     }
 
+    if (provider === "codex") return
+
     // --- form stage ---
     if (key.tab) {
       setField((f) => (f === "key" ? "baseURL" : "key"))
       return
     }
-    // After a failed verification, `s` saves without checking — the same
-    // escape hatch opencode's auth flow gives: an offline daemon or a
-    // rate-limited endpoint must not block configuration. The hint only
-    // appears once the error is on screen, so a good key never sees it.
-    if (input === "s" && error !== undefined && (apiKey.trim().length > 0 || KEYLESS.has(provider))) {
-      onConnect(provider, apiKey.trim(), baseURL.trim().length > 0 ? baseURL.trim() : undefined)
+    if (key.return || (input === "s" && canSaveOffline)) {
+      void accept(!key.return)
       return
     }
-    if (key.return) {
-      accept()
-      return
-    }
+    setCanSaveOffline(false)
     if (key.backspace || key.delete) {
       setError(undefined)
       if (field === "key") setApiKey((k) => k.slice(0, -1))
@@ -224,7 +208,7 @@ export function ConnectDialog({
       ? "no providers known · esc to cancel"
       : `${rows.length} provider${rows.length === 1 ? "" : "s"} · enter select · esc back`
     return (
-      <Box flexDirection="column" {...railProps()} paddingLeft={1}>
+      <Box width="100%" flexDirection="column" {...railProps()} paddingLeft={1}>
         <Box>
           <Text bold>{"connect a provider"}</Text>
           <Box flexGrow={1} justifyContent="flex-end">
@@ -258,28 +242,37 @@ export function ConnectDialog({
     )
   }
 
-  // --- verifying stage ---
-  if (verifying) {
+  if (provider === "codex") {
+    return (
+      <Box width="100%" flexDirection="column" {...railProps()} paddingLeft={1}>
+        <Text bold color={theme.accent}>Codex login</Text>
+        <Text>Run codex login in another terminal, then restart haxo.</Text>
+        <Text dimColor>esc back</Text>
+      </Box>
+    )
+  }
+
+  if (busy) {
     return (
       <Box flexDirection="column" {...railProps(theme.accent, false)} paddingLeft={1}>
         <Box gap={1}>
           <Spinner />
-          <Text bold color={theme.accent}>{`verifying ${provider}…`}</Text>
+          <Text bold color={theme.accent}>{`${busy} ${provider}…`}</Text>
           <Box flexGrow={1} justifyContent="flex-end">
-            <Text dimColor>{"checking the key"}</Text>
+            <Text dimColor>{busy === "saving" ? "writing config" : "checking the key"}</Text>
           </Box>
         </Box>
-        <Text dimColor>{"a live request confirms the key before saving"}</Text>
       </Box>
     )
   }
 
   // --- form stage ---
   const keyDisplay = maskKey(apiKey)
-  const keyPlaceholder = "paste your API key"
-  const urlPlaceholder = "default endpoint (optional)"
+  const keyPlaceholder = KEYLESS.has(provider) ? "optional for a local server" : "paste your API key"
+  const urlPlaceholder = provider === "ollama" ? "OLLAMA_HOST or localhost:11434" :
+    provider === "llamacpp" ? "auto-detect Llama or llama-server" : "default endpoint (optional)"
   return (
-    <Box flexDirection="column" {...railProps(error !== undefined ? theme.warning : undefined, false)} paddingLeft={1}>
+    <Box width="100%" flexDirection="column" {...railProps(error !== undefined ? theme.warning : undefined, false)} paddingLeft={1}>
       <Box>
         <Text bold>{`connect ${provider}`}</Text>
         <Box flexGrow={1} justifyContent="flex-end">
@@ -288,13 +281,13 @@ export function ConnectDialog({
       </Box>
       <Box flexDirection="column" marginTop={1} gap={0}>
         <Box flexDirection="row" gap={1}>
-          <Text color={field === "key" ? theme.accent : theme.muted}>{"key"}</Text>
+          <Text bold color={field === "key" ? theme.accent : theme.muted}>{field === "key" ? "▸ key" : "  key"}</Text>
           <Text color={field === "key" ? theme.accent : undefined}>
             {keyDisplay.length > 0 ? keyDisplay : keyPlaceholder}
           </Text>
         </Box>
         <Box flexDirection="row" gap={1}>
-          <Text color={field === "baseURL" ? theme.accent : theme.muted}>{"url "}</Text>
+          <Text bold color={field === "baseURL" ? theme.accent : theme.muted}>{field === "baseURL" ? "▸ url" : "  url"}</Text>
           <Text color={field === "baseURL" ? theme.accent : undefined} dimColor={baseURL.length === 0}>
             {baseURL.length > 0 ? baseURL : urlPlaceholder}
           </Text>
@@ -305,8 +298,9 @@ export function ConnectDialog({
           <Text color={theme.error}>{`✗ ${error}`}</Text>
         </Box>
       ) : null}
+      <Text dimColor>{verifyProviderKey ? "Check before saving" : "Saves to global config · no live key check"}</Text>
       <Text dimColor>
-        {error !== undefined
+        {canSaveOffline
           ? "enter retry · s save anyway · esc back"
           : "tab next field · enter save · esc back"}
       </Text>

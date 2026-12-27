@@ -1,21 +1,37 @@
 # Changelog
 
-Notable changes to haxford. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [semantic versioning](https://semver.org/spec/v2.0.0.html).
+## Haxo 0.2.0 · 2026-12-27
 
-Releases are published by `.github/workflows/release.yml` when a `v*` tag is pushed.
+- `/models` shows live Llama and Ollama lists, visible Codex entries and searchable provider catalogs. Switch models without entering the same provider details again. `/model` remains an alias.
+- The menu keeps exact commands visible and shows the choices for `/mode`.
+- Streaming output now separates tool calls, results and errors. Review proposed edits and the matching permission scope before approving.
 
-The entries for 0.1.0 to 0.5.0 were reconstructed on 2026-12-24 from commit subjects, because no changelog was kept at release time. They list what the subjects name and leave out everything else. Add future entries when the change is made.
+- The first run opens a searchable provider list. Haxo skips key entry when credentials are available and returns to model selection after saving.
+- The terminal now shows a responsive Haxo wordmark, mode-colored prompt and project context. The built-in OpenRouter list includes GLM 5.3 Flash.
+- Setup preserves your draft, reports save failures and leaves an unreadable global config in place.
+- Only the standalone `haxo update` command invokes the updater. Prompts can include the word `update`.
+- The picker skips provider names that have no runtime adapter. Existing adapter names still accept custom model IDs.
 
-## Unreleased
+## Haxo 0.1.1 · 2026-12-24
 
-### Added
+- Added installer options and packaging for npm distribution.
+
+## Haxo 0.1.0 · 2026-12-24
+
+- Renamed the release assets to Haxo and restarted version numbering at 0.1.0.
+
+## Haxford history
+
+The earlier project used a separate version series. The 0.1.0 through 0.5.0 entries below were reconstructed from commit subjects on 24 December 2026.
+
+### Previously unversioned changes
 
 - `docs/decisions/agent-runtime.md`: decision record H0 on the runtime, provider and orchestration boundaries, with a measured provider comparison.
 - `src/budget/request.ts`: a request-budget calculator with eight tests. The agent loop does not call it yet.
 
 ### Fixed
 
-- TUI: the composer keeps accepting input while the slash-command popup is open, and `Esc` dismisses the popup without discarding the input or aborting the turn ([#1](https://github.com/Haxford/Haxford-agent/pull/1)).
+- TUI: the composer keeps accepting input while the slash-command popup is open, and `Esc` dismisses the popup without discarding the input or aborting the turn ([#1](https://github.com/Haxford/Haxo-Agent/pull/1)).
 
 ## 0.5.0 · 2026-08-23
 
@@ -57,7 +73,7 @@ The entries for 0.1.0 to 0.5.0 were reconstructed on 2026-12-24 from commit subj
 
 ### Fixed
 
-- Sixteen findings from a security audit, each with a regression test: two critical and four high. See [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md).
+- Sixteen findings from a security audit, each with a regression test: two critical and four high. See [the audit](docs/development/security-audit.md).
 
 ## 0.2.0 · 2026-08-22
 

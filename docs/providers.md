@@ -10,7 +10,7 @@ haxo resolves models through nine built-in providers. A model is always referenc
 | `openai` | `OPENAI_API_KEY` | — | OpenAI Responses |
 | `openrouter` | `OPENROUTER_API_KEY` | `https://openrouter.ai/api/v1` | OpenAI chat |
 | `ollama` | `OLLAMA_API_KEY` (optional), `OLLAMA_HOST` | `http://localhost:11434/v1` (default) | OpenAI chat |
-| `llamacpp` | — (keyless), `LLAMACPP_HOST` | `http://localhost:8080/v1` (default) | OpenAI chat |
+| `llamacpp` | — (keyless), `LLAMACPP_HOST` | Llama desktop on `9931` or standalone on `8080` | OpenAI chat |
 | `zai` | `Z_AI_API_KEY` | `https://api.z.ai/api/paas/v4` | OpenAI chat |
 | `moonshot` | `MOONSHOT_API_KEY` | `https://api.moonshot.ai/v1` | OpenAI chat |
 | `opencode` | `OPENCODE_API_KEY` | `https://opencode.ai/zen/v1` | OpenAI chat |
@@ -29,23 +29,30 @@ For any provider, credentials are tried in this order (first non-empty wins):
 
 ### Security note
 
-Prefer the environment or opencode's auth store over writing keys into `haxo.json`. A project-config `apiKey` ships the secret into the repo if you commit it. If you must use a config key (e.g. for a custom gateway), add `haxo.json` to `.gitignore` or scope the key under `providers` only.
+Keep keys out of project config, including provider entries. Use an environment variable, the read-only OpenCode credential fallback or Haxo's global configuration. A project entry for the same provider replaces its global settings. See [configuration](configuration.md).
 
 ## Ollama: local vs cloud
 
 Ollama is local-first — no key is needed against a local daemon at `http://localhost:11434`. Set `OLLAMA_HOST` to point elsewhere. When `OLLAMA_API_KEY` is set and no local host is pinned (or the host contains `ollama.com`), haxo targets the hosted service at `https://ollama.com/v1` instead.
 
-Availability is **probed live** (a `GET /api/tags` with a 1.5s timeout, cached 30s): the `/model` picker truthfully reports whether the daemon is up. An unreachable host is a normal outcome, not an error — the picker greys out its models until the daemon returns.
+Haxo reads model names from `GET /api/tags`. You can search the tag as well as the name. If the list is empty, add a model on the server and press **Ctrl+R** in the Ollama list.
 
 ## llama.cpp (llama-server)
 
-The `llamacpp` provider talks to llama-server at `http://localhost:8080/v1` by default; `LLAMACPP_HOST` overrides it, and a scheme is added when the value has none. It is keyless, like a local Ollama daemon.
+Open `/models` and type a model name, or press **Tab** and choose `llamacpp`. No API key is needed. Haxo asks `GET /v1/models` for model IDs and sends the full selected ID to chat completions. For GGUF variants the picker shows the name and quantization separately. The detail line shows the complete ID.
 
-llama-server serves whichever model was loaded at startup and ignores the model field, so the picker lists one entry, `default`. `LLAMACPP_MODEL` renames that entry to match the loaded model.
+The first configured endpoint wins.
 
-Readiness is probed live against llama-server's `/health` with a 1.5 s timeout: `200` means the model is loaded; `503` means it is still warming up and counts as unavailable, like an unreachable host. `/connect` verification for `llamacpp` is the same probe — there is no key to check.
+1. `providers.llamacpp.baseURL` in Haxo configuration.
+2. `LLAMACPP_HOST`, then `LLAMA_CPP_BASE_URL`, then the loopback port in `LLAMA_ARG_PORT`.
+3. `http://127.0.0.1:9931/v1` when the Llama desktop index exists at `~/Library/Application Support/Llama/models.ini`.
+4. `http://localhost:8080/v1` for standalone llama-server.
+
+If the desktop server is offline, Haxo reads the section names from its local index. Start the server and press **Ctrl+R** to check live availability. An old `llamacpp/default` selection on the auto-detected desktop app opens the list once. Pick a model to save its real ID. `LLAMACPP_MODEL` adds an explicit ID for servers that need one.
 
 ## Codex (ChatGPT login)
+
+Haxo reads visible entries from `models_cache.json` next to the Codex login. If an old saved model disappears from that catalog, the interactive picker asks for a replacement. An explicit `-m` or a model ID configured under the provider takes precedence. Account access can still change after the catalog was written.
 
 The `codex` provider reuses a ChatGPT login performed by the `codex` CLI. haxo reads `$CODEX_HOME/auth.json`, falling back to `~/.codex/auth.json`. It extracts `tokens.access_token` and `tokens.account_id` and sends them as a bearer token plus a `chatgpt-account-id` header.
 
@@ -57,13 +64,15 @@ The token endpoint and client id default to the public values the `codex` CLI us
 
 ## /connect
 
-Pick a provider, enter its key and optionally supply a trusted base URL. The dialog masks the key. **The current TUI saves credentials without a live key check.** The connected hint confirms local setup. A mistyped key can still fail on the first request.
+Use `/models` to choose a model. Connected providers and local servers open directly. Use `/connect` to replace a key or change an endpoint. This keeps the current model selected.
 
-Haxo saves the credential in the global config and updates the provider list. Connecting OpenRouter also refreshes the model catalog.
+Paste the key, check the endpoint and press Enter. Tab moves between key and URL. Use HTTPS for a remote endpoint or HTTP on loopback. Local servers can use an empty key. For a custom Ollama or llama.cpp host, use `OLLAMA_HOST` or `LLAMACPP_HOST`. Automatic checks of config overrides are limited to loopback and the provider's resolved target.
+
+The dialog masks your input. Haxo writes credentials to the global JSON file with mode `0600` and preserves the old file on parse failure. **Saved means written to disk.** The CLI skips live key verification, so a mistyped key may fail on the first request. Connecting OpenRouter refreshes the public model catalog in the background.
 
 ### Optional verification
 
-The provider library supports the following checks. The TUI does not currently pass the verifier to the dialog.
+The provider library supports the following checks. The standalone CLI leaves this optional callback unset.
 
 | Provider | Verification request | Auth header |
 |---|---|---|
@@ -95,32 +104,37 @@ X-Title: Haxo-Agent
 Every other provider gets a conventional `User-Agent` instead:
 
 ```
-User-Agent: Haxo-Agent/0.5.0 (+https://haxo.dev/haxo-agent)
+User-Agent: Haxo-Agent/0.1.1 (+https://haxo.dev/haxo-agent)
 ```
 
-This applies to model calls, `/connect` verification, the OpenRouter catalog fetch, and the Ollama reachability probe alike. The name, URL, and version live in `src/providers/attribution.ts` and are not spelled out anywhere else; a provider definition's own `headers` still win if it sets the same key. The version above is 0.5.0 at the time of writing. It tracks `package.json` and the TUI banner, and a test fails when they disagree.
+The client name, URL and version come from `src/providers/attribution.ts`. The version matches `package.json` and the terminal banner.
 
 ## Model picker
 
-The `/model` picker lists every curated `knownModels` entry plus the **live OpenRouter catalog** (fetched from `https://openrouter.ai/api/v1/models`, cached one hour, never throws — on failure it falls back to the curated list). Each entry shows label, context window, and per-million-token prompt/completion pricing when available. Providers without a credential are greyed out with "needs setup".
+Open `/models` and search across providers by name or ID. For instance, `openrouter glm` matches both terms. The current provider comes first when the search is empty. **Enter** saves the full model ID for the project. The previous spelling `/model` still works.
+
+- Llama and Ollama supply their own lists at startup and when you reopen the picker. Selecting a local server never takes you to key setup.
+- Codex supplies the visible models from its local account cache. OpenRouter supplies its [public catalog](https://openrouter.ai/api/v1/models), including prices where available.
+- For OpenAI, Anthropic, Moonshot, Z.AI and OpenCode, Haxo reads tool-capable models from the OpenCode cache at `$XDG_CACHE_HOME/opencode/models.json` (normally under `~/.cache`) when present.
+- **Ctrl+R** within a local provider checks just that server. Elsewhere it checks local servers, rereads Codex and refreshes OpenRouter and [models.dev](https://models.dev/) for the current process. Catalog requests use no user keys.
+- Hosted providers have bundled fallback IDs when catalog data is missing. Explicitly configured IDs remain available to browse. Listing a model cannot guarantee access, tool support or pricing for your account.
 
 ## Custom providers
 
-Any provider you add under `providers` in config is available as `"<name>/<model>"`. Provide an `apiKey` and optionally a `baseURL` and `models` list:
+The runtime resolves built-in provider names and aliases. To use another endpoint, choose an adapter with the same protocol and set its `baseURL` and `models`. For example, a local llama.cpp server might use this entry in your global configuration.
 
 ```json
 {
   "providers": {
-    "my-gateway": {
-      "apiKey": "sk-...",
-      "baseURL": "https://gateway.example.com/v1",
-      "models": ["my-model-1", "my-model-2"]
+    "llamacpp": {
+      "baseURL": "http://127.0.0.1:8080/v1",
+      "models": ["my-local-model"]
     }
   }
 }
 ```
 
-The wire protocol is OpenAI chat completions for custom providers. There is no per-provider protocol override today.
+A new name alone cannot define a protocol. The picker skips entries the runtime cannot resolve. Only use trusted endpoints because the server receives your prompt and any applicable credentials.
 
 ## Context windows
 

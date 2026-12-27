@@ -11,6 +11,7 @@ export interface SlashAutocompleteProps {
   cursor: number
   /** The live composer text, so the typed prefix can be emphasized. */
   typed?: string
+  mode?: string
 }
 
 /**
@@ -18,12 +19,15 @@ export interface SlashAutocompleteProps {
  * its one-line description dimmed. Rendered above the composer while its text
  * starts with '/'. Empty matches -> render nothing.
  */
-export function SlashAutocomplete({ matches, cursor, typed }: SlashAutocompleteProps): React.ReactElement | null {
+export function SlashAutocomplete({ matches, cursor, typed, mode }: SlashAutocompleteProps): React.ReactElement | null {
   if (matches.length === 0) return null
   const safeCursor = Math.min(cursor, matches.length - 1)
   const start = Math.floor(safeCursor / 6) * 6
   const shown = matches.slice(start, start + 6)
-  const enter = matches[safeCursor]?.opensMenu ? "open" : "complete"
+  const row = matches[safeCursor]
+  const choosingMode = row?.command.startsWith("/mode ")
+  const enter = choosingMode ? "select" : row?.opensMenu ? "open" :
+    row?.command === typed?.trim().toLowerCase() ? "run" : "complete"
   const footer = `${safeCursor + 1}/${matches.length} · ↑↓ move · tab fill · enter ${enter} · esc close`
   const q = (typed ?? "").trim().toLowerCase()
   return (
@@ -39,7 +43,7 @@ export function SlashAutocomplete({ matches, cursor, typed }: SlashAutocompleteP
         return (
           <Box key={row.command} gap={1}>
             <Text color={selected ? theme.accent : theme.muted}>{selected ? "▸" : " "}</Text>
-            <Box width={10} flexShrink={0}>
+            <Box width={choosingMode ? 14 : 10} flexShrink={0}>
               <Text bold={selected} color={selected ? theme.accent : undefined} dimColor={!selected}>
                 {head}
                 {!matched ? tail : null}
@@ -50,7 +54,7 @@ export function SlashAutocomplete({ matches, cursor, typed }: SlashAutocompleteP
                 </Text>
               ) : null}
             </Box>
-            <Text dimColor={!selected} wrap="truncate-end">{row.description}</Text>
+            <Text dimColor={!selected} wrap="truncate-end">{row.description}{row.command === "/mode " + mode ? "  ●" : ""}</Text>
           </Box>
         )
       })}

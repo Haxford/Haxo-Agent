@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { createAnthropic } from "@ai-sdk/anthropic"
 import { createOpenAI } from "@ai-sdk/openai"
 import type { LanguageModel } from "ai"
@@ -137,7 +140,7 @@ function ollamaTarget(): { baseURL: string; apiKey: string } {
   const raw = host ?? "http://localhost:11434"
   const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`
   // The local server ignores the key, but the SDK requires a non-empty one.
-  return { baseURL: `${withScheme.replace(/\/+$/, "")}/v1`, apiKey: "ollama" }
+  return { baseURL: `${withScheme.replace(/\/+$/, "").replace(/\/v1$/, "")}/v1`, apiKey: "ollama" }
 }
 
 /** Long enough to survive a burst of picker renders, short enough that
@@ -154,7 +157,7 @@ const OLLAMA_PROBE_TIMEOUT_MS = 1_500
  */
 async function probeOllama(target: string): Promise<boolean> {
   const root = target.replace(/\/v1\/?$/, "")
-  const key = env("OLLAMA_API_KEY")
+  const key = target === ollamaTarget().baseURL ? env("OLLAMA_API_KEY") : undefined
   try {
     const response = await fetch(`${root}/api/tags`, {
       method: "GET",
@@ -162,6 +165,7 @@ async function probeOllama(target: string): Promise<boolean> {
         ...attributionHeaders("ollama"),
         ...(key ? { Authorization: `Bearer ${key}` } : {}),
       },
+      redirect: "error",
       signal: AbortSignal.timeout(OLLAMA_PROBE_TIMEOUT_MS),
     })
     // We only care that something answered; drop the body promptly.
@@ -180,7 +184,6 @@ function whenSettled(promise: Promise<unknown>, clear: () => void): void {
 
 interface ProbeResult {
   at: number
-  target: string
   reachable: boolean
 }
 
@@ -189,8 +192,8 @@ const probeInFlight = new Map<string, Promise<boolean>>()
 
 /** A probe result we can trust right now, or undefined if we must go look. */
 function cachedProbe(provider: string, target: string): boolean | undefined {
-  const hit = probeCache.get(provider)
-  if (!hit || hit.target !== target) return undefined
+  const hit = probeCache.get(provider + ":" + target)
+  if (!hit) return undefined
   if (Date.now() - hit.at > PROBE_TTL_MS) return undefined
   return hit.reachable
 }
@@ -201,7 +204,8 @@ function runProbe(
   probe: (target: string) => Promise<boolean>,
   target: string,
 ): Promise<boolean> {
-  const existing = probeInFlight.get(provider)
+  const id = provider + ":" + target
+  const existing = probeInFlight.get(id)
   if (existing) return existing
 
   const started = (async (): Promise<boolean> => {
@@ -211,13 +215,13 @@ function runProbe(
     } catch {
       reachable = false
     }
-    probeCache.set(provider, { at: Date.now(), target, reachable })
+    probeCache.set(id, { at: Date.now(), reachable })
     return reachable
   })()
 
-  probeInFlight.set(provider, started)
+  probeInFlight.set(id, started)
   whenSettled(started, () => {
-    if (probeInFlight.get(provider) === started) probeInFlight.delete(provider)
+    if (probeInFlight.get(id) === started) probeInFlight.delete(id)
   })
   return started
 }
@@ -226,16 +230,35 @@ function runProbe(
 /* llama.cpp                                                                   */
 /* -------------------------------------------------------------------------- */
 
-/**
- * llama.cpp is local-first and keyless: llama-server (default port 8080)
- * speaks OpenAI chat completions and ignores the model field, serving
- * whichever model was loaded at startup. LLAMACPP_HOST overrides the host.
- */
+/** Desktop Llama uses a router, standalone llama-server traditionally uses 8080. */
+function llamaDesktopPath(): string {
+  return join(process.env.HOME || homedir(), "Library/Application Support/Llama/models.ini")
+}
+
+export function usesLlamaDesktop(config?: HaxoConfig): boolean {
+  return !config?.providers?.llamacpp?.baseURL?.trim() && !env("LLAMACPP_HOST") &&
+    !env("LLAMA_CPP_BASE_URL") && !env("LLAMA_ARG_PORT") && existsSync(llamaDesktopPath())
+}
+
+/** Only the section names are model IDs. Settings like paths stay private. */
+export function installedLlamaModels(config: HaxoConfig) {
+  if (!usesLlamaDesktop(config)) return []
+  try {
+    const ini = readFileSync(llamaDesktopPath(), "utf8")
+    return Array.from(ini.matchAll(/^\[([\w.:@+/-]{1,256})\]\r?$/gm),
+      ([, id]) => ({ spec: "llamacpp/" + id, available: false }))
+  } catch {
+    return []
+  }
+}
+
 function llamacppTarget(): { baseURL: string; apiKey: string } {
-  const raw = env("LLAMACPP_HOST") ?? "http://localhost:8080"
-  const withScheme = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`
-  // The local server ignores the key, but the SDK requires a non-empty one.
-  return { baseURL: `${withScheme.replace(/\/+$/, "")}/v1`, apiKey: "llamacpp" }
+  const port = env("LLAMA_ARG_PORT")
+  const fallback = port && /^\d{1,5}$/.test(port) ? "127.0.0.1:" + port :
+    usesLlamaDesktop() ? "127.0.0.1:9931" : "localhost:8080"
+  const raw = env("LLAMACPP_HOST") ?? env("LLAMA_CPP_BASE_URL") ?? fallback
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : "http://" + raw
+  return { baseURL: withScheme.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1", apiKey: "llamacpp" }
 }
 
 const LLAMACPP_PROBE_TIMEOUT_MS = 1_500
@@ -252,6 +275,7 @@ async function probeLlamaCpp(target: string): Promise<boolean> {
   try {
     const response = await fetch(`${root}/health`, {
       headers: attributionHeaders("llamacpp"),
+      redirect: "error",
       signal: AbortSignal.timeout(LLAMACPP_PROBE_TIMEOUT_MS),
     })
     // We only care that something answered; drop the body promptly.
@@ -299,6 +323,7 @@ const PROVIDERS: Record<string, ProviderDef> = {
       "openai/gpt-5.2",
       "openai/o3",
       "moonshotai/kimi-k2-thinking",
+      "z-ai/glm-5.3-flash",
       "z-ai/glm-4.6",
       // budget
       "openai/gpt-5-mini",
@@ -323,7 +348,6 @@ const PROVIDERS: Record<string, ProviderDef> = {
     resolveBaseURL: () => ollamaTarget().baseURL,
     probe: probeOllama,
     probeTarget: () => ollamaTarget().baseURL,
-    knownModels: ["llama3.3", "qwen3-coder", "glm-4.6", "gpt-oss:120b"],
   },
   llamacpp: {
     api: "chat",
@@ -331,9 +355,6 @@ const PROVIDERS: Record<string, ProviderDef> = {
     resolveBaseURL: () => llamacppTarget().baseURL,
     probe: probeLlamaCpp,
     probeTarget: () => llamacppTarget().baseURL,
-    // llama-server serves whatever model was loaded and ignores the model
-    // field. LLAMACPP_MODEL renames the picker entry to match the load.
-    knownModels: [env("LLAMACPP_MODEL") ?? "default"],
   },
   zai: {
     envKey: "Z_AI_API_KEY",
@@ -385,7 +406,7 @@ const PROVIDERS: Record<string, ProviderDef> = {
         ? { "chatgpt-account-id": auth.accountId }
         : undefined
     },
-    knownModels: ["gpt-5-codex", "gpt-5"],
+    knownModels: ["gpt-5.3-codex"],
   },
 }
 
@@ -481,8 +502,10 @@ function construct(
   config?: HaxoConfig,
 ): LanguageModel {
   const override = config?.providers?.[provider]
-  const baseURL =
-    override?.baseURL?.trim() || def.resolveBaseURL?.() || def.baseURL
+  let baseURL = override?.baseURL?.trim() || def.resolveBaseURL?.() || def.baseURL
+  if (baseURL && (provider === "llamacpp" || provider === "ollama")) {
+    baseURL = baseURL.replace(/\/+$/, "").replace(/\/v1$/, "") + "/v1"
+  }
 
   // Enforce HTTPS for non-local providers so a misconfigured baseURL can
   // never send the API key in cleartext. This is a config/wiring error,
@@ -590,6 +613,8 @@ function hasCredential(
   def: ProviderDef,
   config?: HaxoConfig,
 ): boolean {
+  // Listing models must never refresh an account or rewrite its login.
+  if (provider === "codex") return !!(config?.providers?.codex?.apiKey?.trim() || tryReadCodexAuth())
   try {
     const credential = credentialOf(def, provider, config)
     // An async source cannot be probed synchronously; assume unavailable
@@ -599,6 +624,40 @@ function hasCredential(
   } catch {
     // e.g. codex with no auth.json.
     return false
+  }
+}
+
+// A project file must not redirect a startup probe to an arbitrary server.
+function canProbe(target: string, defaultURL: string): boolean {
+  if (target === defaultURL) return true
+  const url = URL.parse(target)
+  return !!url && ["http:", "https:"].includes(url.protocol) &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && !url.username && !url.password
+}
+
+/** Only contact targets eligible for a readiness check. Never forward a key. */
+export async function localModels(provider: "ollama" | "llamacpp", config: HaxoConfig) {
+  const fallback = PROVIDERS[provider]!.probeTarget!()
+  const target = config.providers?.[provider]?.baseURL?.trim() || fallback
+  if (!canProbe(target, fallback)) return undefined
+  try {
+    const root = target.replace(/\/v1\/?$/, "").replace(/\/$/, "")
+    const url = root + (provider === "ollama" ? "/api/tags" : "/v1/models")
+    const response = await fetch(url, {
+      headers: attributionHeaders(provider), redirect: "error", signal: AbortSignal.timeout(2200),
+    })
+    if (!response.ok) return undefined
+    const body = await response.json() as { models?: unknown; data?: unknown }
+    const entries = provider === "ollama" ? body?.models : body?.data
+    if (!Array.isArray(entries)) return undefined
+    return entries.flatMap(item => {
+      const id = provider === "ollama" ? item?.name ?? item?.model : item?.id
+      if (typeof id !== "string" || id.length > 256 || /\p{C}/u.test(id) || !id.trim()) return []
+      const limit = item?.meta?.n_ctx
+      return [{ spec: provider + "/" + id, contextLength: Number.isSafeInteger(limit) && limit > 0 ? Number(limit) : undefined }]
+    })
+  } catch {
+    return undefined
   }
 }
 
@@ -617,7 +676,8 @@ function isAvailable(
   const { probe, probeTarget } = def
   if (!probe || !probeTarget) return true
 
-  const target = probeTarget()
+  const target = config?.providers?.[provider]?.baseURL?.trim() || probeTarget()
+  if (!canProbe(target, probeTarget())) return false
   const cached = cachedProbe(provider, target)
   if (cached !== undefined) return cached
   void runProbe(provider, probe, target)
@@ -634,7 +694,8 @@ async function isAvailableAsync(
   const { probe, probeTarget } = def
   if (!probe || !probeTarget) return true
 
-  const target = probeTarget()
+  const target = config?.providers?.[provider]?.baseURL?.trim() || probeTarget()
+  if (!canProbe(target, probeTarget())) return false
   return cachedProbe(provider, target) ?? (await runProbe(provider, probe, target))
 }
 
@@ -646,9 +707,7 @@ export interface KnownModel {
 /** One provider's offered models, paired with how to judge its availability. */
 interface ProviderModels {
   provider: string
-  def?: ProviderDef
-  /** For providers only the user knows about: a configured key is all we have. */
-  configuredKey?: boolean
+  def: ProviderDef
   models: string[]
 }
 
@@ -656,19 +715,16 @@ function providerModels(config?: HaxoConfig): ProviderModels[] {
   const groups: ProviderModels[] = []
 
   for (const [provider, def] of Object.entries(PROVIDERS)) {
-    groups.push({ provider, def, models: def.knownModels ?? [] })
+    if (def.knownModels?.length) groups.push({ provider, def, models: def.knownModels })
   }
 
-  // Anything the user configured explicitly, including unknown providers.
+  const localID = env("LLAMACPP_MODEL")
+  if (localID) groups.push({ provider: "llamacpp", def: PROVIDERS.llamacpp!, models: [localID] })
+
+  // Match defFor: a model list cannot supply a missing protocol adapter.
   for (const [provider, entry] of Object.entries(config?.providers ?? {})) {
-    const models = entry.models ?? []
-    if (models.length === 0) continue
     const def = lookup(provider)
-    groups.push({
-      provider,
-      ...(def ? { def } : { configuredKey: Boolean(entry.apiKey?.trim()) }),
-      models,
-    })
+    if (def && entry.models?.length) groups.push({ provider, def, models: entry.models })
   }
 
   return groups
@@ -702,9 +758,7 @@ export function listKnownModels(config?: HaxoConfig): KnownModel[] {
   return assemble(
     providerModels(config).map((group) => ({
       group,
-      available: group.def
-        ? isAvailable(group.provider, group.def, config)
-        : Boolean(group.configuredKey),
+      available: isAvailable(group.provider, group.def, config),
     })),
   )
 }
@@ -716,9 +770,7 @@ export async function listKnownModelsAsync(
   const resolved = await Promise.all(
     providerModels(config).map(async (group) => ({
       group,
-      available: group.def
-        ? await isAvailableAsync(group.provider, group.def, config)
-        : Boolean(group.configuredKey),
+      available: await isAvailableAsync(group.provider, group.def, config),
     })),
   )
   return assemble(resolved)

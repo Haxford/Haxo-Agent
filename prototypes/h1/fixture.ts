@@ -22,6 +22,7 @@ interface Options {
   tool?: "deny" | "fail" | "cancel"
   cancel?: boolean
   missingUsage?: boolean
+  callerCap?: number
 }
 
 const usage = { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 }
@@ -115,6 +116,7 @@ export function fixture(options: Options) {
     },
     async dispatch(raw, signal) {
       const candidate: Wire = JSON.parse(raw)
+      if (options.callerCap !== undefined) candidate.max_tokens = options.callerCap
       if (candidate.model !== "fixture" || !candidate.stream) throw Error("Unexpected offline request")
       candidates.push(candidate)
       const summary = candidate.messages.at(-1)?.content === COMPACTION_PROMPT

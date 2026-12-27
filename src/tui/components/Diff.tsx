@@ -166,6 +166,26 @@ export function stripDiffMeta(lines: DiffLine[]): DiffLine[] {
   return lines.filter((l) => l.kind !== "meta")
 }
 
+/** Show only requested fragments. Do not imply we have read the surrounding file. */
+export function changePreview(tool: string, input: Record<string, unknown>): string {
+  if (tool !== "edit" && tool !== "write") return ""
+  const edits = Array.isArray(input.edits) ? input.edits : [input]
+  const rows: string[] = []
+  for (const edit of edits) {
+    const before = edit?.oldText ?? edit?.oldString
+    const after = tool === "write" ? edit?.content : edit?.newText ?? edit?.newString
+    for (const [sign, text] of [["-", before], ["+", after]] as const) {
+      if (typeof text !== "string" || !text) continue
+      const lines = text.split("\n", MAX_DIFF_LINES + 1)
+      for (const line of lines) {
+        if (rows.length >= MAX_DIFF_LINES) return rows.concat("… preview truncated").join("\n")
+        rows.push(sign + " " + line.replace(/[\p{Cc}\p{Cf}]/gu, c => c === "\t" ? "    " : "�"))
+      }
+    }
+  }
+  return rows.join("\n")
+}
+
 export interface DiffViewProps {
   /** Raw diff text, as it came out of the tool. */
   text: string
@@ -184,13 +204,24 @@ export interface DiffViewProps {
  */
 export function DiffView({ text, max = MAX_DIFF_LINES, compact = false }: DiffViewProps): React.ReactElement {
   const parsed = parseDiff(text)
-  const { lines, hidden } = truncateDiff(compact ? stripDiffMeta(parsed) : parsed, max)
+  const body = compact ? stripDiffMeta(parsed) : parsed
+  const { lines, hidden } = truncateDiff(body, max)
+  const added = parsed.filter(l => l.kind === "add").length
+  const removed = parsed.filter(l => l.kind === "del").length
+  const partial = parsed.at(-1)?.text === "… preview truncated"
   return (
     <Box flexDirection="column">
+      <Text>
+        <Text color={theme.diffAdd} bold>+{added}</Text>
+        <Text color={theme.diffDel} bold>  −{removed}</Text>
+        <Text color={theme.muted}>{partial ? "  partial preview" : "  lines"}</Text>
+      </Text>
       {lines.map((line, i) => {
         const s = diffLineStyle(line.kind)
         return (
-          <Text key={i} color={s.color} bold={s.bold} dimColor={s.dim} wrap="truncate-end">
+          <Text key={i} color={line.kind === "hunk" ? theme.model : s.color} bold={s.bold}
+            backgroundColor={theme.diffAdd.startsWith("#") ? (line.kind === "add" ? "#13362f" : line.kind === "del" ? "#432333" : undefined) : undefined}
+            dimColor={line.kind !== "hunk" && s.dim} wrap="truncate-end">
             {line.text.length === 0 ? " " : line.text}
           </Text>
         )

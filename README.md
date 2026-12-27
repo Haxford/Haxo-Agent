@@ -1,107 +1,69 @@
-# haxo
+<h1 align="center">Haxo</h1>
 
-A terminal AI coding agent. One process, no daemon: it assembles the prompt, streams model output, runs tool calls in-process, and loops until the task is done. Sessions persist as append-only JSONL and resume without rewrite.
+<p align="center"><strong>A terminal coding agent with per-project model selection and resumable sessions.</strong></p>
 
-```
-║ ║  haxo v0.1.0
-╠═╣  /model choose · /sessions resume · /help keys
-║ ║  esc interrupt · ctrl+c twice quit
-```
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#first-run">First run</a> ·
+  <a href="docs/providers.md">Providers</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+![Haxo asking for approval before editing a file, with the proposed change and permission scope visible](docs/assets/terminal.svg)
+
+Explore a codebase in **plan** mode, switch to **build** when you're ready to edit, and pick up the same conversation tomorrow with `haxo -c`. Choose a hosted model for one project and a local server for another. Haxo runs in the terminal as a single process.
 
 ## Install
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Haxford/Haxo-Agent/main/install.sh | bash
+To run the version pictured above, use [Bun](https://bun.sh) 1.2 or newer from the root of this checkout.
+
+```sh
+bun install --frozen-lockfile
+bun run compile
+./haxo
 ```
 
-Downloads the prebuilt binary for your platform (Linux x64/arm64 incl. musl, macOS Intel/Apple Silicon, `-baseline` builds for non-AVX2 x86-64), verifies the sha256 checksum, and installs to `~/.local/bin`. Re-run to upgrade; set `HAXO_VERSION=v0.1.0` to pin.
+**Want the `haxo` command everywhere?** Run `bun run build` to compile and link this checkout at `~/.local/bin/haxo`. This replaces any existing file at that path. Make sure `~/.local/bin` is on your `PATH` and run `haxo --help` in a new terminal.
 
-Or with npm (downloads the binary for your platform, no Bun needed): `npm i -g haxo`
+<details>
+<summary>Install a published build on macOS or Linux</summary>
 
-Build from source instead: requires [Bun](https://bun.sh) ≥ 1.2.
+See [releases](https://github.com/Haxford/Haxo-Agent/releases) for available binaries. To install a release from this checkout, review the [installer](install.sh) and run `bash install.sh`. It checks the download's SHA-256 checksum and installs to `~/.local/bin`. A release may differ from the source preview.
 
-```bash
-git clone https://github.com/Haxford/Haxo-Agent.git && cd Haxo-Agent
-bun install
-bun run build            # compiles ./haxo and links it to ~/.local/bin
-```
+</details>
 
-## Quickstart
+## First run
 
-Run `haxo` in a project directory. The first launch walks you through setup: pick a provider, save a key (or point at a local daemon), choose a model. The choice is remembered per project.
+Run `haxo` in the directory you want to work in. If the project has no model yet, the picker opens automatically.
 
-```bash
-cd your-project
-haxo                              # TUI; guided first run on a fresh machine
-haxo "explain src/index.ts"       # start with an initial prompt
-haxo -p "summarize the diff"      # print mode: answer and exit
-haxo -c                           # resume the most recent session here
-haxo -m ollama/llama3.3           # pick a model for this run
-haxo update                       # self-update the prebuilt binary
-```
+1. **Choose a provider.** Type part of its name, such as `openrouter`, and press **Enter**.
+2. **Connect if prompted.** Paste your API key and press **Enter** to save. If Haxo finds credentials, it skips this step. For a local model, start Ollama or llama.cpp first.
+3. **Choose a model.** Filter by name or ID and press **Enter**. Haxo remembers the model for this directory. Type `/` for commands or ask your first question.
 
-Keys come from the environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, …), from `haxo`'s own config, or read-only from opencode's auth store. Ollama and llama.cpp need no key at all.
+**Already connected?** Open `/models` and type a model name. Press **Tab** to browse providers or **Shift+Tab** to cycle through connected ones. For local models, Haxo reads the list from Llama or Ollama. If you start the server after Haxo, press **Ctrl+R** in its model list.
 
-## Providers
+Try *“Where does a request enter this project, and which test would you run first?”*
 
-| Provider | Auth | Notes |
-|---|---|---|
-| Anthropic, OpenAI, Moonshot, Z.ai | API key | env var or `/connect` |
-| OpenRouter | API key | live model catalog with pricing and context limits |
-| Codex | ChatGPT login | reuses the login token, no key |
-| Ollama, llama.cpp | none | local daemons; readiness-probed, fully offline |
+| When you want to… | Use |
+| --- | --- |
+| Explore before making edits | `haxo --mode plan` |
+| Switch models or replace a key | `/models` or `/connect` |
+| Return to a conversation | `haxo -c` for the latest, `/sessions` to search |
+| Stream a result to stdout | `haxo -p "Summarize the staged diff"` |
+| Interrupt a turn or close a menu | **Esc** |
+| See shortcuts or quit | `/help` or `/exit` |
 
-`haxo` never sends code anywhere except the provider you configured. Local-only providers keep every byte on your machine.
+**What gets saved?** The picker writes the model ID to `.haxo/state.json`. Keys entered in setup go to your global config, normally `~/.config/haxo/haxo.json`, in plain text with owner-only permissions. Saving a key does not test it with the provider. You can also use [environment variables](docs/environment-variables.md).
 
-## What's inside
-
-| | |
-|---|---|
-| **Tools** | read, write, edit, bash, glob, grep, webfetch, todo tracking, and a `task` subagent |
-| **Modes** | `build` (writes), `plan` (read-only), `auto` (rule-based) — one keypress to switch |
-| **Permissions** | every mutating tool call is judged by a rule engine and prompted: allow once, allow for the session, deny |
-| **Sessions** | JSONL transcripts with compaction, resume (`-c`, `-r`), and fork |
-| **Extensible** | skills, TypeScript extensions, and themes in `~/.haxo`; `/reload` picks up changes live |
-| **Agents** | named per-project agents in `.haxo/agents/*.md` with their own model, mode, and tool allowlist |
-| **Local-first** | Ollama and llama.cpp providers; nothing leaves the machine unless you choose a hosted provider |
-
-## CLI
-
-| Command | Effect |
-|---|---|
-| `haxo` | open the TUI |
-| `haxo [prompt…]` | TUI with an initial prompt |
-| `haxo -p [prompt…]` | print mode: run the prompt, print the answer, exit |
-| `haxo -c` / `-r` | resume the latest session / pick one |
-| `haxo --agent <name>` | run as a named agent |
-| `haxo -m <provider/model>` | model for this run, e.g. `-m anthropic/claude-sonnet-5` |
-| `haxo update` | check and install the latest release |
-
-In the TUI: `/model` picker, `/connect` provider setup, `/sessions`, `/help`. Esc interrupts a run; ctrl+c twice quits.
-
-## Configuration
-
-Global config lives at `~/.config/haxo/haxo.json`; project overrides in `./haxo.json` and `./.haxo/settings.local.json` (gitignored by default). Full reference: [docs/configuration.md](docs/configuration.md), environment variables: [docs/environment-variables.md](docs/environment-variables.md).
+Haxo runs with your user permissions. Review [tool permissions](docs/permissions.md) before enabling automatic actions. Even with local inference, startup can contact the public model catalog. See [security and network access](docs/security.md).
 
 ## Documentation
 
 | | |
-|---|---|
-| [Usage](docs/usage.md) | TUI keys, slash commands, modes |
-| [Providers](docs/providers.md) | auth, local daemons, custom endpoints |
-| [Configuration](docs/configuration.md) | config files, precedence, trust |
-| [Permissions](docs/permissions.md) | the rule engine and prompts |
-| [Extending](docs/extending.md) | skills, extensions, themes, agents |
-| [Sessions](docs/sessions.md) · [Session format](docs/session-format.md) | resume, fork, JSONL layout |
-| [Tools](docs/tools.md) · [Permissions](docs/permissions.md) | the tool set and its gates |
-| [Architecture](docs/architecture.md) | how the loop fits together |
-| [Troubleshooting](docs/troubleshooting.md) · [Security](docs/security.md) | when things go sideways |
-| [Development](docs/development/testing.md) | running the tests |
+| --- | --- |
+| **Using Haxo** | [CLI and keyboard](docs/usage.md) · [Commands](docs/commands.md) · [Sessions](docs/sessions.md) · [Troubleshooting](docs/troubleshooting.md) |
+| **Setting up a project** | [Providers](docs/providers.md) · [Configuration](docs/configuration.md) · [Tools](docs/tools.md) · [Skills and extensions](docs/extending.md) |
+| **Working on Haxo** | [Architecture](docs/architecture.md) · [Decisions](docs/decisions/README.md) · [Session format](docs/session-format.md) · [Testing](docs/development/testing.md) |
 
-## Status
-
-v0.1.0 — early, fast-moving. The loop, providers, permissions, sessions, and extension surface are stable; expect renaming before 1.0.
-
-## License
-
-[MIT](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Report a vulnerability](SECURITY.md) · [MIT license](LICENSE)

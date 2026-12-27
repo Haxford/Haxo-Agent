@@ -1,19 +1,11 @@
 # Security policy
 
-## Reporting a vulnerability
+Report vulnerabilities privately through [GitHub security advisories](https://github.com/Haxford/Haxo-Agent/security/advisories/new). Include the output of `haxo --version`, your platform, a minimal reproduction and the affected code path. Remove keys, tokens and private project content from any example.
 
-Report security issues privately through [GitHub security advisories](https://github.com/Haxford/Haxford-agent/security/advisories/new) rather than a public issue.
+## Before running Haxo
 
-Include:
+Haxo runs with the permissions of the user who launched it. Use plan mode to review an unfamiliar repository. For isolation, run it inside a disposable environment.
 
-- the haxford version (`~/.local/share/haxford/version` records what the installer installed),
-- a minimal reproduction,
-- the affected page or code path.
-
-## What haxford does and does not protect
-
-- [Security](docs/security.md) covers the trust model, where credentials may live, untrusted content and the network traffic haxford generates.
-- [Permissions](docs/permissions.md) covers the rule engine that gates every tool action.
-- [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) records the audit of the permission engine, secrets handling, tool path safety, session integrity, extension and MCP surface, and the agent loop, with a regression test per fixed finding.
-
-haxford runs as a single process with the permissions of the user who launched it. It has no sandbox, container or filesystem jail. Work in `build` or `plan` mode when reading untrusted material.
+- [Security guide](docs/security.md) covers credentials, untrusted input and network access.
+- [Permissions](docs/permissions.md) explains when Haxo asks to run a tool.
+- [Historical security audit](docs/development/security-audit.md) records findings and regression tests against an earlier revision.

@@ -81,4 +81,4 @@ A tool that fails returns a `ToolResult` describing the failure; only programmer
 
 haxo follows [AGENTS.md](../AGENTS.md) as its convention contract. [Contributing](../CONTRIBUTING.md) covers setup, the checks a change must pass, and how to document one.
 
-Docs live in `docs/`; when behavior changes, update the page that documents it. Start at the [index](index.md) to find the page for a feature.
+Docs live in `docs/`; when behavior changes, update the page that documents it. Start at the [documentation index](../README.md#documentation) to find the page for a feature.

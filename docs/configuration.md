@@ -1,23 +1,23 @@
 # Configuration
 
-haxo loads JSON config from three layers and deep-merges them. Later layers win on scalar conflicts; `permission` rules merge per-pattern; `providers` merge per-provider object.
+Haxo loads three JSON files in order. Later files take priority. Permission rules merge by pattern and provider settings merge by provider name.
 
 ## Config files
 
 | Layer | Path | Notes |
 |---|---|---|
 | Global | `~/.config/haxo/haxo.json` (or `$XDG_CONFIG_HOME/haxo/haxo.json`) | User-wide defaults. |
-| Project | `./haxo.json` | Project-specific; safe to commit. |
-| Project-local | `./.haxo/settings.local.json` | Written by the permission engine on `always` answers. Machine-local — do **not** commit. |
+| Project | `./haxo.json` | Project defaults. Keep credentials out of this file. |
+| Project-local | `./.haxo/settings.local.json` | Machine-local overrides. Keep this file out of version control. |
 
-A fourth file is config-adjacent but not a config layer: `.haxo/state.json`, written when you pick a model in the `/model` picker so the choice survives restarts. It holds `{ "model": "provider/model" }` only — see [model resolution](usage.md#model-resolution) for where it sits in the precedence order.
+A fourth file is config-adjacent but not a config layer: `.haxo/state.json`, written when you pick a model in the `/models` picker so the choice survives restarts. It holds `{ "model": "provider/model" }` only — see [model resolution](usage.md#model-resolution) for where it sits in the precedence order.
 
 Three standing-context files are read verbatim and prepended to the system prompt: `~/.haxo/init.md`, the project's `AGENTS.md` and `./.haxocontext`. See [Using haxo → context files](usage.md#context-files).
 
 ## Merge rules
 
 - **Scalars** (`model`, `maxTurns`, `autoCompactAt`): later layer wins outright.
-- **`providers`**: merged per-provider — `providers.openrouter` from global is not replaced by a project entry that only sets `providers.anthropic`; each provider's `{apiKey, baseURL, models}` merges field by field.
+- **`providers`** — a later entry for a provider replaces that provider's entire settings object. A project entry for `openrouter` can hide a globally saved key even if it only sets `models`. Other providers keep their settings.
 - **`permission`**: merged per-pattern — a local file that names a single `bash` pattern does not replace every `bash` rule from a lower layer. Two pattern records merge pattern by pattern; a bare action (`"bash": "deny"`) replaces the whole entry for that tool.
 
 ## Full schema
@@ -71,9 +71,9 @@ Three standing-context files are read verbatim and prepended to the system promp
 |---|---|
 | `apiKey` | API key for this provider. Overrides the env var and opencode-store fallback. |
 | `baseURL` | Custom endpoint — for proxies, gateways, or self-hosted OpenAI-compatible servers. |
-| `models` | Model ids to add to the `/model` picker under this provider. Combined with the built-in `knownModels`. |
+| `models` | Explicit model IDs to keep alongside discovered entries in `/models`. |
 
-Custom providers (any name not in the built-in nine) are spoken to as OpenAI chat completions. There is no per-provider protocol override today. The nine known names — `anthropic`, `openai`, `openrouter`, `ollama`, `llamacpp`, `zai`, `moonshot`, `opencode`, `codex` — resolve their own base URLs, so a config entry for one of them needs no `baseURL`.
+Use a [built-in provider](providers.md#built-in-providers) with the protocol your server expects. You can add model IDs and override the endpoint. A new provider name requires a runtime adapter.
 
 ## Environment variables
 
@@ -83,7 +83,7 @@ haxo reads a handful of runtime variables (`HAXO_MODEL`, `HAXO_DATA_DIR`, `OPENC
 
 Prefer the environment or opencode's auth store for API keys. A `providers.<name>.apiKey` in `haxo.json` ships the secret into the repo if committed. If you must use a config key, add `haxo.json` to `.gitignore` — or better, keep keys out of project config entirely and let the env-var / opencode-store fallback handle them.
 
-`.haxo/settings.local.json` is written by the permission engine on `always` answers. It holds only approvals, but it is machine-local and should never be committed. It is **not** in `.gitignore` by default — add it yourself, or treat its contents as untrusted when reading config.
+Keep `.haxo/settings.local.json` out of version control and inspect it before running Haxo in an unfamiliar checkout. The interactive approval prompt only remembers matches during the current turn.
 
 ## Next
 

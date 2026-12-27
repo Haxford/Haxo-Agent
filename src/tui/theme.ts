@@ -1,7 +1,7 @@
 /**
  * The single source of truth for TUI colour.
  *
- * Every value is one of Ink's *named* ANSI colours, which map to the terminal's
+ * The fallback uses Ink's named ANSI colours, which map to the terminal's
  * own 16-colour palette (SGR 30-37 / 90-97). That is deliberate: haxo
  * borrows whatever palette the user already configured instead of asserting a
  * hardcoded one, so it looks correct in any terminal — light, dark, or a
@@ -114,7 +114,15 @@ export const dark: Theme = {
 }
 
 /** The active theme. A loader may swap this in a later round. */
-export const theme: Theme = dark
+const trueColor = /truecolor|24bit/i.test(process.env.COLORTERM ?? "") && !process.env.NO_COLOR
+export const theme: Theme = trueColor ? {
+  ...dark,
+  accent: "#56d9ed", model: "#bca4ff", success: "#64e6ac", warning: "#ffc275",
+  user: "#bca4ff", info: "#ca9cff", toolIcon: "#70b8ff", error: "#ff878e",
+  muted: "#9daec6", dim: "#8095b1", rail: "#54718c", railAccent: "#56d9ed",
+  selectedBg: "#344765", selectedFg: "#effaff", panelBg: "#192433",
+  diffAdd: "#76ebb4", diffDel: "#ff919b", codeSpan: "#8bdcff",
+} : dark
 
 /**
  * Accent colour for a permission mode. This drives the composer's left rail,

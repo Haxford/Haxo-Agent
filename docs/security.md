@@ -27,7 +27,7 @@ Startup inspects all three config layers and prints `[security]` warnings to std
 
 - An `apiKey` in project config or project-local config — both are easy to commit by accident.
 - A credential-bearing global config whose file mode lets group or world read it (with the exact `chmod 600` to fix it).
-- A custom provider with no `baseURL` — cannot resolve to a client, so any session using it will fail.
+- An unknown provider with no `baseURL`. Use a [supported adapter](providers.md#custom-providers) even when supplying a custom endpoint.
 
 The codex token refresh merge-writes back to `auth.json` preserving unknown fields, with mode `600`.
 
@@ -37,8 +37,8 @@ Two files under `.haxo/` in a project are machine-local and must not be committe
 
 | File | Written by | Contents |
 |---|---|---|
-| `settings.local.json` | Permission engine on `always` answers | Approval rules only |
-| `state.json` | `/model` picker | Last chosen model spec |
+| `settings.local.json` | Local configuration | Machine-specific overrides, including permission rules |
+| `state.json` | `/models` picker | Last chosen model spec |
 
 Neither is created in a fresh checkout by haxo itself — add them to `.gitignore` if you commit projects that use haxo. Treat their contents as untrusted input when reading config: they live inside the workspace the agent writes to.
 
@@ -54,8 +54,10 @@ The permission engine is the boundary that matters: injected instructions still 
 
 ## Network traffic
 
-haxo itself talks to exactly these endpoints: your chosen model provider, the OpenRouter model catalog (cached one hour), the ollama reachability probe, `/connect` key verification, and the codex OAuth token endpoint on refresh. Every outbound request carries identifying attribution headers — see [Attribution](providers.md#attribution). There is no telemetry.
+The terminal can fetch the public OpenRouter model catalog on startup and check whether Ollama and llama.cpp are running. A local model alone does not guarantee an offline session. The selected provider receives the model request, including any context and tool results included in that turn. Codex can refresh its login token. See [provider attribution](providers.md#attribution).
+
+Saving a credential in `/connect` does not send a verification request. Connecting OpenRouter refreshes its public catalog. The updater contacts GitHub. Tools, shell commands and extensions can make their own network requests.
 
 ## Reporting vulnerabilities
 
-Please report security issues privately via [GitHub security advisories](https://github.com/Haxo/Haxo-agent/security/advisories/new) rather than a public issue. Include the haxo version (`~/.local/share/haxo/version` records what the installer installed), a minimal reproduction, and the affected page or code path.
+Follow the [private reporting instructions](../SECURITY.md).

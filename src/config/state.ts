@@ -58,8 +58,7 @@ function existingStateFile(cwd: string): string {
 
 /**
  * Persist the chosen model spec for a project so it survives restarts.
- * Creates `<cwd>/.haxo/` if needed (recursive). Never throws — a write
- * failure means the model is not remembered, not that the session dies.
+ * Creates `<cwd>/.haxo/` if needed (recursive). The caller reports write failures.
  */
 export async function saveProjectModel(
   cwd: string,

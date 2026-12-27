@@ -1,4 +1,4 @@
-# Contributing to haxford
+# Contributing to Haxo
 
 Issues and pull requests are welcome. This page covers setup, the checks a change must pass, and how a change is documented.
 
@@ -9,10 +9,10 @@ Issues and pull requests are welcome. This page covers setup, the checks a chang
 Requires [Bun](https://bun.sh) 1.2 or newer.
 
 ```bash
-git clone https://github.com/Haxford/Haxford-agent.git
-cd Haxford-agent
-bun install
-bun run dev "explain src/index.ts"   # run the CLI from source
+git clone https://github.com/Haxford/Haxo-Agent.git
+cd Haxo-Agent
+bun install --frozen-lockfile
+bun run dev                          # open the local CLI
 ```
 
 ## Checks
@@ -24,7 +24,7 @@ bun test                              # the whole suite
 bun test tests/permission.test.ts     # one file
 bun test -t "compound"                # tests whose name matches a regular expression
 bun run typecheck                     # tsc --noEmit; must pass before any change is complete
-bun run compile                       # build the standalone ./haxford binary
+bun run compile                       # build the standalone ./haxo binary
 ```
 
 `bun run typecheck` must pass with no errors. A change that adds a dependency also lists the dependency and the reason for it in its description, as `AGENTS.md` rule 2 requires.
@@ -37,9 +37,9 @@ Tests live in `tests/`, one file per area, and use `bun test`. [Testing](docs/de
 
 ## Documenting a change
 
-- **Behavior changed:** update the page that documents it. [The documentation index](docs/index.md) lists every page by feature.
-- **A significant choice made:** add an architecture decision record in [`docs/decisions/`](docs/decisions/README.md). A record is written once the Architect and the owner of the affected component have agreed the decision.
-- **A user-visible fix or feature:** add a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+- Update the relevant [guide](README.md#documentation) and the [changelog](CHANGELOG.md#unreleased) for user-visible changes.
+- Record agreed architecture decisions in [docs/decisions](docs/decisions/README.md).
+- Keep personal setup, task queues and working handovers outside the public source tree. Use the pull request for review notes and test evidence.
 
 ## Describing a change
 
@@ -51,7 +51,7 @@ A useful description lets a reviewer reproduce the result without asking. It nam
 
 ## Tests and live models
 
-Tests must pass without a network connection or a paid model call. Use a fake provider, an injected `fetch`, or a temporary directory for anything a test reads or writes. See [Security](docs/security.md) before running haxford in `auto` mode against an unfamiliar checkout.
+Tests must pass without a network connection or a paid model call. Use a fake provider, an injected `fetch`, or a temporary directory for anything a test reads or writes. See [Security](docs/security.md) before running haxo in `auto` mode against an unfamiliar checkout.
 
 ## Reporting a security issue
 

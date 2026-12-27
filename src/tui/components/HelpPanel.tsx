@@ -14,7 +14,7 @@ export interface CommandRow {
 /** The canonical command table (exported so app.tsx and tests share it). */
 export const COMMANDS: CommandRow[] = [
   { command: "/help", opensMenu: true, description: "show this help" },
-  { command: "/model", opensMenu: true, description: "switch the active model" },
+  { command: "/models", opensMenu: true, description: "switch the active model" },
   { command: "/connect", opensMenu: true, description: "connect or re-key a provider" },
   { command: "/sessions", opensMenu: true, description: "resume a previous session" },
   { command: "/compact", description: "compact the conversation now" },
@@ -22,7 +22,7 @@ export const COMMANDS: CommandRow[] = [
   { command: "/skills", opensMenu: true, description: "list loaded skills and where they came from" },
   { command: "/agents", opensMenu: true, description: "list named agents you can run with --agent" },
   { command: "/init", description: "analyze codebase and create/improve AGENTS.md" },
-  { command: "/mode", description: "switch permission mode (build | auto | plan)" },
+  { command: "/mode", description: "switch permission mode · build, plan or auto" },
   { command: "/clear", description: "start a fresh session" },
   { command: "/exit", description: "quit haxo" },
 ]
@@ -33,7 +33,7 @@ export const KEYBINDINGS: CommandRow[] = [
   { command: "esc", description: "back or close · otherwise interrupt" },
   { command: "tab", description: "complete a command · cycle mode when idle" },
   { command: "↑ / ↓", description: "prompt history or menu selection" },
-  { command: "a / l / d", description: "allow once / allow this session / deny" },
+  { command: "a / l / d", description: "allow once / allow matching this turn / deny" },
   { command: "ctrl+o", description: "expand or collapse tool output" },
   { command: "ctrl+c", description: "interrupt · twice when idle to quit" },
 ]

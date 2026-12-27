@@ -38,15 +38,17 @@ Local llama.cpp servers are keyless; they take host and label settings instead:
 
 | Variable | Provider |
 |---|---|
-| `LLAMACPP_HOST` | `llamacpp` — llama-server endpoint, default `http://localhost:8080` |
-| `LLAMACPP_MODEL` | `llamacpp` — sets the label shown in place of `default` in the picker |
+| `LLAMACPP_HOST` | llama.cpp endpoint. [Automatic discovery](providers.md#llamacpp-llama-server) uses port 9931 for desktop Llama or 8080 for standalone servers. |
+| `LLAMA_CPP_BASE_URL` | Alternate endpoint if `LLAMACPP_HOST` is unset. |
+| `LLAMA_ARG_PORT` | Local server port if neither host variable is set. |
+| `LLAMACPP_MODEL` | Add an explicit llama.cpp ID to the discovered list. |
 
 Credential-store overrides:
 
 | Variable | Effect |
 |---|---|
 | `OPENCODE_AUTH_PATH` | Override the opencode auth store path (default `~/.local/share/opencode/auth.json`). Read-only access. |
-| `CODEX_HOME` | Location of the codex auth file (default `~/.codex`; reads `auth.json` inside). |
+| `CODEX_HOME` | Directory containing `auth.json` and `models_cache.json`. Defaults to `~/.codex`. |
 | `CODEX_OAUTH_TOKEN_URL` | Override the codex OAuth token endpoint if it ever changes from the codex CLI's public value. |
 | `CODEX_OAUTH_CLIENT_ID` | Override the codex OAuth client id likewise. |
 

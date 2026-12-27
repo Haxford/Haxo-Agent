@@ -28,9 +28,9 @@ import {
 import { loadConfig, saveGlobalProviderCredential } from "./config/index.ts"
 import { loadProjectModel, saveProjectModel } from "./config/state.ts"
 import { listSkills, loadExtensibility, reloadExtensions, type ExtensibilityState } from "./extend/index.ts"
-import { createAskHandler, type Mode } from "./permission/engine.ts"
-import { defaultModelSpec, fetchOpenRouterCatalog, listKnownModels, listKnownModelsAsync, refreshOpenRouterCatalog, verifyProviderKey } from "./providers/index.ts"
-import type { CatalogModel } from "./providers/index.ts"
+import { approvalPatterns, createAskHandler, type Mode, type TrustConfig } from "./permission/engine.ts"
+import { defaultModelSpec, fetchOpenRouterCatalog, installedLlamaModels, usesLlamaDesktop, localModels, listKnownModels, refreshOpenRouterCatalog, validateBaseURL } from "./providers/index.ts"
+import { codexModels, hostedModels, pickerModels, type Catalogs, type LocalStatus } from "./providers/catalog.ts"
 import { APP_VERSION } from "./providers/attribution.ts"
 import { performUpdate } from "./update.ts"
 import {
@@ -43,9 +43,8 @@ import {
 } from "./session/store.ts"
 import { allTools } from "./tools/index.ts"
 import { createApprovalBridge } from "./tui/approval.ts"
-import { HaxoApp } from "./tui/app.tsx"
+import { HaxoApp, INK_RENDER_OPTIONS } from "./tui/app.tsx"
 import type { ListingRow } from "./tui/components/ListingPanel.tsx"
-import type { ModelOption } from "./tui/components/ModelPicker.tsx"
 import { createTuiStore } from "./tui/store.ts"
 import type { HaxoConfig } from "./types/config.ts"
 import type { AgentEvent, LoopEndReason } from "./types/events.ts"
@@ -68,7 +67,9 @@ Options:
   -p, --print                  Non-interactive print mode
   -c, --continue               Resume latest session
   -s, --session <id>           Resume session by id
+  -v, --version                Show the installed version
   -h, --help                   Show this help
+  haxo update                  Update the standalone binary
 `
 
 interface CliArgs {
@@ -113,13 +114,17 @@ function parseArgs(argv: string[]): CliArgs {
   const words: string[] = []
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!
+    if (a === "--") {
+      words.push(...argv.slice(i + 1))
+      break
+    }
     if (a === "-h" || a === "--help") args.help = true
     else if (a === "-p" || a === "--print") args.print = true
     else if (a === "-c" || a === "--continue") args.cont = true
     else if (a === "-m" || a === "--model") args.model = valueArg(argv, ++i, a)
     else if (a === "-s" || a === "--session") args.session = valueArg(argv, ++i, a)
     else if (a === "-v" || a === "--version") args.version = true
-    else if (a === "update") args.update = true
+    else if (a === "update" && argv.length === 1) args.update = true
     else if (a === "--agent") args.agent = valueArg(argv, ++i, a)
     else if (a === "--mode") {
       const m = valueArg(argv, ++i, a)
@@ -127,7 +132,7 @@ function parseArgs(argv: string[]): CliArgs {
         args.mode = m
         args.modeSet = true
       } else argError(`invalid --mode: ${m} (expected build, auto or plan)`)
-    } else if (a.length > 1 && a.startsWith("-") && a !== "--") {
+    } else if (a.length > 1 && a.startsWith("-")) {
       argError(`unknown flag: ${a}`)
     } else words.push(a)
   }
@@ -172,7 +177,6 @@ function userMessage(sessionID: string, text: string): Message {
 async function initExtensions(themeName?: string): Promise<ExtensibilityState | undefined> {
   try {
     const state = await loadExtensibility({ themeName })
-    if (state.doc.created) process.stderr.write(`[extend] created ${state.doc.path}\n`)
     for (const name of state.extensions) process.stderr.write(`[extend] loaded ${name}\n`)
     for (const w of state.warnings) process.stderr.write(`[extend] ${w}\n`)
     return state
@@ -192,6 +196,7 @@ async function runPrint(
   config: HaxoConfig,
   projectInstructions: string | undefined,
   namedAgent?: NamedAgent,
+  trust?: TrustConfig,
 ): Promise<number> {
   const { session, history } = await openSession(cwd, args)
   // Print mode honors the same chain as the TUI, last-used project state
@@ -215,6 +220,7 @@ async function runPrint(
   // No UI to ask: gated actions are denied unless the mode allows them.
   const askPermission = createAskHandler({
     rules: config.permission,
+    trust, trustRoot: cwd,
     mode,
     onAsk: () => "deny",
   })
@@ -264,11 +270,10 @@ async function runTui(
   warnings: string[],
   themeName?: string,
   namedAgent?: NamedAgent,
+  trust?: TrustConfig,
 ): Promise<void> {
   let { session, history } = await openSession(cwd, args)
-  // No built-in default: undefined means "not chosen yet". The TUI starts
-  // anyway — the status bar reads "no model" and the first prompt opens the
-  // picker — and the choice persists per project via saveProjectModel.
+  // Without a model, open setup and keep the initial prompt as a draft.
   let model = pickModel(
     namedAgent,
     args.model,
@@ -277,8 +282,19 @@ async function runTui(
     defaultModelSpec(),
   )
 
+  const catalogs: Catalogs = { codex: codexModels() }
+  const localStatus: Record<string, LocalStatus> = { ollama: "checking", llamacpp: "checking" }
+  const chooseLlama = model === "llamacpp/default" && !args.model && !namedAgent?.model &&
+    !process.env.LLAMACPP_MODEL && usesLlamaDesktop(config)
+  if (chooseLlama) model = undefined
   const bridge = createApprovalBridge()
   const store = createTuiStore(history)
+  if (model?.startsWith("codex/") && !args.model && !namedAgent?.model &&
+      (model === "codex/gpt-5" || (catalogs.codex!.length && !catalogs.codex!.some(m => m.spec === model))) &&
+      !config.providers?.codex?.models?.includes(model.slice(6))) {
+    store.setHint("Saved model absent from the Codex catalog. Choose another model.", 7000)
+    model = undefined
+  }
   for (const w of warnings) store.dispatch({ type: "notice", message: w })
   // The named agent's posture seeds the session; /mode still switches it.
   let mode: Mode = pickMode(args.mode, args.modeSet, namedAgent)
@@ -291,6 +307,7 @@ async function runTui(
   const askPermission = () =>
     createAskHandler({
       rules: config.permission,
+      trust, trustRoot: cwd,
       mode,
       onAsk: (req) => bridge.askPermission(req),
     })
@@ -318,7 +335,7 @@ async function runTui(
       // this backstop covers `--prompt` startup and queued flushes.
       store.dispatch({
         type: "notice",
-        message: "no model selected — pick one with /model (remembered per project)",
+        message: "no model selected — pick one with /models (remembered per project)",
       })
       return
     }
@@ -499,109 +516,98 @@ async function runTui(
     }))
   }
 
-  // Model picker contents: curated per-provider lists (availability-honest)
-  // enriched + extended by the live OpenRouter catalog (label/ctx/pricing).
-  // Offline or unauthenticated, the picker degrades to the curated list.
-  //
-  // Availability is recomputed per render inside buildElement: daemon-backed
-  // providers (ollama, llama.cpp) only count as available once a probe has
-  // answered, and probes started by the first render land later — a snapshot
-  // taken here would pin them to "unconnected" until restart. The catalog
-  // fetch is deliberately not awaited: it must never delay the first paint,
-  // so the picker starts on the curated list and re-renders when it lands.
-  let catalog: CatalogModel[] = []
-  let bySpec = new Map(catalog.map((c) => [c.spec, c] as const))
-  void fetchOpenRouterCatalog().then((models) => {
-    if (models.length === 0) return
-    catalog = models
-    bySpec = new Map(catalog.map((c) => [c.spec, c] as const))
+  // Start with local metadata. A slow catalog must never block typing.
+  let refreshing = false
+  const updateCatalogs = (next: Catalogs) => {
+    Object.assign(catalogs, next)
     app.rerender(buildElement())
-  })
-
-  // `app` is assigned by the render call below; callbacks only fire after
-  // that, so closing over it is safe.
-  const buildElement = (): React.ReactElement => {
-    // Recomputed per render: /connect and settled probes change availability
-    // at runtime.
-    const curated = listKnownModels(config)
-    const runtimeConnected = new Set(
-      curated.filter((m) => m.available).map((m) => m.spec.slice(0, m.spec.indexOf("/"))),
-    )
-    const openrouterReady = curated.some(
-      (m) => m.available && m.spec.startsWith("openrouter/"),
-    )
-    const curatedSpecs = new Set([
-      ...(model === undefined ? [] : [model]),
-      ...curated.map((m) => m.spec),
-    ])
-    const providerCatalog = [...new Set(
-      [...curated, ...catalog].map((m) => m.spec.slice(0, m.spec.indexOf("/"))),
-    )]
-      .map((name) => ({ name, connected: runtimeConnected.has(name) }))
-      .sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name))
-    const models: ModelOption[] = [
-      ...[...curatedSpecs].map((spec) => {
-        const known = curated.find((m) => m.spec === spec)
-        return {
-          spec,
-          available: known?.available ?? true,
-          ...(bySpec.get(spec) ?? {}),
-        }
-      }),
-      ...catalog
-        .filter((c) => !curatedSpecs.has(c.spec))
-        .map((c) => ({
-          ...c,
-          available:
-            openrouterReady ||
-            runtimeConnected.has(c.spec.slice(0, c.spec.indexOf("/"))),
-        })),
-    ]
-    if (model !== undefined && !models.some((m) => m.spec === model)) {
-      models.unshift({ spec: model, available: true })
+  }
+  const localSequence = { ollama: 0, llamacpp: 0 }
+  const loadLocal = async (provider: "ollama" | "llamacpp") => {
+    const current = ++localSequence[provider]
+    localStatus[provider] = "checking"
+    const entries = await localModels(provider, config)
+    if (current !== localSequence[provider]) return
+    localStatus[provider] = !entries ? "offline" : entries.length ? "live" : "empty"
+    updateCatalogs({ [provider]: entries ?? (provider === "llamacpp" ? installedLlamaModels(config) : []) })
+  }
+  const loadRouter = async (refresh: boolean) => {
+    const models = await (refresh ? refreshOpenRouterCatalog() : fetchOpenRouterCatalog())
+    if (models.length) updateCatalogs({ openrouter: models })
+    return models.length
+  }
+  const refreshModels = async (provider?: string) => {
+    if (provider === "llamacpp" || provider === "ollama") {
+      store.setHint("Checking " + provider + "…")
+      await loadLocal(provider)
+      const status = localStatus[provider]
+      store.setHint(status === "live" ? "Local models refreshed" :
+        status === "empty" ? "No models installed" : "Server offline · start it and press ctrl+r")
+      return
     }
+    if (refreshing) return
+    refreshing = true
+    store.setHint("Refreshing model catalogs…", 12000)
+    try {
+      updateCatalogs({ codex: codexModels() })
+      const [router, hosted] = await Promise.all([
+        loadRouter(true), hostedModels(true), loadLocal("llamacpp"), loadLocal("ollama"),
+      ])
+      updateCatalogs(hosted)
+      store.setHint(router && Object.keys(hosted).length ? "Model catalogs refreshed" :
+        "Some catalogs were unavailable. Kept local entries.")
+    } finally {
+      refreshing = false
+    }
+  }
+  const buildElement = (): React.ReactElement => {
+    const known = listKnownModels(config)
+    const models = pickerModels(known, catalogs, config)
+    const providerCatalog = [...new Set([...Object.keys(localStatus), ...known.map(m => m.spec.split("/")[0]!)])]
+      .map(name => ({
+        name, connected: models.some(m => m.spec.startsWith(name + "/") && m.available),
+        localStatus: localStatus[name],
+      }))
+      .sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name))
     return React.createElement(HaxoApp, {
       store,
       bridge,
+      cwd,
+      initialDraft: model ? undefined : args.prompt,
       model: model ?? "",
       mode,
       contextLimit: contextLimit(model ?? ""),
       models,
       providerCatalog,
+      initialPickerProvider: chooseLlama ? "llamacpp" : undefined,
+      onRefreshModels: refreshModels,
+      onOpenModels: () => {
+        updateCatalogs({ codex: codexModels() })
+        void loadLocal("llamacpp")
+        void loadLocal("ollama")
+      },
+      approvalScope: request => approvalPatterns(request, config.permission),
       onModelChange: (spec: string) => {
         model = spec
+        store.setHint("Using " + spec)
         // Persist per-project so the choice survives restarts.
-        void saveProjectModel(cwd, spec)
+        void saveProjectModel(cwd, spec).catch(() => {
+          store.dispatch({ type: "notice", message: "Model selected for this session only. Could not write .haxo/state.json." })
+        })
         app.rerender(buildElement())
       },
-      onConnectProvider: (provider, apiKey, baseURL) => {
-        void (async () => {
-          try {
-            await saveGlobalProviderCredential(provider, apiKey, baseURL)
-            if (!config.providers) config.providers = {}
-            config.providers[provider] = { apiKey, ...(baseURL ? { baseURL } : {}) }
-            // A freshly-authed OpenRouter key unlocks its live catalog: bypass
-            // the cache and re-fetch so the picker shows the new models on the
-            // next rerender. Other providers only flip availability, which the
-            // per-render availability recompute already covers.
-            if (provider === "openrouter") {
-              catalog = await refreshOpenRouterCatalog()
-              bySpec = new Map(catalog.map((c) => [c.spec, c] as const))
-            }
-            // Transient status hint, NOT a transcript notice — same role mode
-            // switches play via the persistent status bar, but time-boxed (2s).
-            store.setHint(`${provider} connected`)
-            app.rerender(buildElement())
-          } catch (error) {
-            store.dispatch({
-              type: "error",
-              message: error instanceof Error ? error.message : String(error),
-            })
-          }
-        })()
+      onConnectProvider: async (provider, apiKey, baseURL) => {
+        if (validateBaseURL(baseURL)) throw new Error("Invalid provider endpoint")
+        await saveGlobalProviderCredential(provider, apiKey, baseURL)
+        config.providers ??= {}
+        config.providers[provider] = { ...config.providers[provider], apiKey, baseURL }
+        store.setHint(provider + " saved")
+        app.rerender(buildElement())
+        if (provider === "openrouter") void loadRouter(true)
+        if (provider === "llamacpp" || provider === "ollama") {
+          void loadLocal(provider)
+        }
       },
-      verifyProviderKey: (provider, apiKey, baseURL) =>
-        verifyProviderKey(provider, apiKey, baseURL),
       onModeChange: (m) => {
         mode = m
         app.rerender(buildElement())
@@ -642,16 +648,13 @@ async function runTui(
     })
   }
 
-  const app = render(buildElement())
+  const app = render(buildElement(), INK_RENDER_OPTIONS)
+  void loadRouter(false)
+  void hostedModels().then(updateCatalogs)
+  void loadLocal("llamacpp")
+  void loadLocal("ollama")
 
-  // The first synchronous render read availability before any daemon probe
-  // (ollama, llama.cpp) could answer, and the catalog fetch is still in
-  // flight. Once both settle, rerender once so the picker tells the truth
-  // without waiting for an unrelated keystroke.
-  void Promise.all([listKnownModelsAsync(config), fetchOpenRouterCatalog()])
-    .then(() => app.rerender(buildElement()))
-
-  if (args.prompt) onPrompt(args.prompt)
+  if (args.prompt && model) onPrompt(args.prompt)
 }
 
 /* -------------------------------------------------------------------------- */
@@ -674,7 +677,7 @@ async function main(): Promise<void> {
   }
 
   const cwd = process.cwd()
-  const { config, projectInstructions, warnings, theme } = await loadConfig(cwd)
+  const { config, projectInstructions, warnings, theme, trust } = await loadConfig(cwd)
 
   for (const w of warnings) process.stderr.write(`[security] ${w}\n`)
 
@@ -687,9 +690,7 @@ async function main(): Promise<void> {
   const agentWarnings: string[] = []
   let namedAgent: NamedAgent | undefined
   try {
-    for (const file of await ensureBuiltinAgents(globalAgentsDir())) {
-      process.stderr.write(`[agents] created ${file}\n`)
-    }
+    await ensureBuiltinAgents(globalAgentsDir())
     const selected = await resolveAgent(cwd, args.agent)
     agentWarnings.push(...selected.warnings)
     namedAgent = selected.agent
@@ -706,7 +707,7 @@ async function main(): Promise<void> {
       process.stderr.write("print mode requires a prompt\n")
       process.exit(2)
     }
-    process.exit(await runPrint(cwd, args, config, projectInstructions, namedAgent))
+    process.exit(await runPrint(cwd, args, config, projectInstructions, namedAgent, trust))
   }
 
   if (!process.stdout.isTTY) {
@@ -717,7 +718,7 @@ async function main(): Promise<void> {
     ...warnings,
     ...(extensions?.warnings ?? []),
     ...agentWarnings,
-  ], theme, namedAgent)
+  ], theme, namedAgent, trust)
 }
 
 main().catch((error) => {

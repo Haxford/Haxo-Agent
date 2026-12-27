@@ -1,9 +1,10 @@
 import { Box, Text, useInput, useStdout } from "ink"
 import React, { useMemo, useState } from "react"
 
+import type { LocalStatus } from "../../providers/catalog.ts"
 import { formatCtx } from "../format.ts"
 import { useTerminalSize } from "../hooks.ts"
-import { railProps, theme } from "../theme.ts"
+import { theme } from "../theme.ts"
 
 /** A single selectable model entry. */
 export interface ModelOption {
@@ -14,6 +15,7 @@ export interface ModelOption {
   label?: string
   /** Context window size in tokens, for the metadata line. */
   contextLength?: number
+  rank?: number
   /** Prompt price per million tokens. */
   promptPricePerMtok?: number
   /** Completion price per million tokens. */
@@ -22,6 +24,7 @@ export interface ModelOption {
 
 /** One known provider, surfaced in the /connect flow and the model picker's level-1. */
 export interface ProviderCatalogEntry {
+  localStatus?: LocalStatus
   /** Canonical provider name, e.g. "anthropic" or "openrouter". */
   name: string
   /** Whether a credential is resolvable for this provider right now. */
@@ -59,21 +62,14 @@ export function modelOf(spec: string): string {
  * grouping would produce. Exported for unit testing.
  */
 export function filterModels(models: ModelOption[], query: string): ModelOption[] {
-  const q = query.trim().toLowerCase()
-  if (q.length === 0) {
-    // Unfiltered: available-first, alphabetical by spec.
-    return [...models].sort((a, b) => {
-      if (a.available !== b.available) return a.available ? -1 : 1
-      return a.spec < b.spec ? -1 : a.spec > b.spec ? 1 : 0
-    })
-  }
-  const matches = models.filter((m) => {
-    const hay = `${m.spec} ${m.label ?? ""}`.toLowerCase()
-    return hay.includes(q)
-  })
-  return matches.sort((a, b) => {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  return models.filter(m => {
+    const hay = (m.spec + " " + (m.label ?? "")).toLowerCase()
+    return words.every(word => hay.includes(word))
+  }).sort((a, b) => {
     if (a.available !== b.available) return a.available ? -1 : 1
-    return a.spec < b.spec ? -1 : a.spec > b.spec ? 1 : 0
+    const rank = (a.rank ?? Infinity) - (b.rank ?? Infinity)
+    return rank || (a.spec < b.spec ? -1 : a.spec > b.spec ? 1 : 0)
   })
 }
 
@@ -240,6 +236,7 @@ export interface ModelPickerProps {
    * run lands here right after connecting. Unknown names fall back to level 1.
    */
   initialProvider?: string
+  onRefresh?: (provider?: string) => void
   /**
    * Called when the user selects the "+ connect a provider…" row in level 1.
    * The host owns persistence and rerender. Optional so unwired hosts keep the
@@ -269,14 +266,17 @@ export function ModelPicker({
   providerCatalog,
   onProviderConnect,
   initialProvider,
+  onRefresh,
 }: ModelPickerProps): React.ReactElement {
   const { columns, rows } = useTerminalSize(useStdout().stdout)
-  const pageSize = Math.min(8, Math.max(1, rows - 12))
+  const width = Math.min(92, columns > 64 ? columns - 6 : columns)
+  const pageSize = Math.min(12, Math.max(2, rows - 16))
   const all = useMemo(() => normalizeModels(models), [models])
   const providers = useMemo(() => groupProviders(all, providerCatalog), [all, providerCatalog])
   // The guided first run opens the picker straight at the provider that was
   // just connected, so the flow is provider -> key -> model in one pass.
   const [provider, setProvider] = useState<string | undefined>(() => {
+    if (initialProvider === "*") return "*"
     if (initialProvider === undefined || !providerCatalog?.some((p) => p.name === initialProvider))
       return undefined
     return initialProvider
@@ -284,20 +284,45 @@ export function ModelPicker({
   const [query, setQuery] = useState("")
   const [cursor, setCursor] = useState(0)
 
+  const global = provider === "*"
+  const localState = (name: string) => providerCatalog?.find(entry => entry.name === name)?.localStatus
+  const status = provider ? localState(provider) : undefined
+  const rail = !!provider && !!onRefresh && width >= 78 && rows >= 28
+  const connected = providers.filter(row => row.connected)
+  const codexCache = provider === "codex" && all.some(m => m.spec.startsWith("codex/") && m.rank !== undefined)
+  const source = status ?? (codexCache ? "Codex cache" : "")
   const matches = useMemo<Array<ProviderRow | ModelOption | typeof CONNECT_ROW>>(() => {
+    if (global) {
+      const results = filterModels(all, query)
+      if (query || !current) return results
+      const active = providerOf(current)
+      return results.sort((a, b) =>
+        Number(b.available) - Number(a.available) ||
+        Number(b.spec === current) - Number(a.spec === current) ||
+        Number(providerOf(b.spec) === active) - Number(providerOf(a.spec) === active))
+    }
     if (provider !== undefined) {
       return filterModels(all.filter(m => providerOf(m.spec) === provider), query)
     }
     const needle = query.trim().toLowerCase()
     const filtered = providers.filter(row => row.name.toLowerCase().includes(needle))
-    return onProviderConnect && filtered.length ? [...filtered, CONNECT_ROW] : filtered
-  }, [all, providers, provider, query, onProviderConnect])
+    if (needle && !filtered.length) return filterModels(all, query)
+    return onProviderConnect && current && filtered.length ? [...filtered, CONNECT_ROW] : filtered
+  }, [all, providers, provider, query, current, onProviderConnect])
 
   const index = Math.max(0, Math.min(cursor, matches.length - 1))
   const page = Math.floor(index / pageSize)
   const pages = pageCount(matches.length, pageSize)
   const visible = paginate(matches, page, pageSize)
   const selected = matches[index]
+  const firstRun = !current && !!onProviderConnect
+  const title = global ? "All models" : provider === undefined
+    ? firstRun ? "01  Choose a provider" : "switch model"
+    : (firstRun && !status ? "02  " : "") + provider + " · models"
+  let action = "edit search"
+  if (selected === CONNECT_ROW) action = "enter setup"
+  else if (selected && "spec" in selected) action = selected.available ? "enter use" : localState(providerOf(selected.spec)) ? "enter retry" : "enter setup"
+  else if (selected) action = selected.connected || localState(selected.name) ? "enter models" : "enter setup"
 
   function changeLevel(name?: string) {
     setProvider(name)
@@ -306,8 +331,18 @@ export function ModelPicker({
   }
 
   useInput((input, key) => {
-    if (key.escape || (key.tab && provider !== undefined)) {
-      if (provider !== undefined) changeLevel()
+    if (key.ctrl && input === "r") {
+      onRefresh?.(provider)
+    } else if (key.ctrl && input === "u") {
+      changeLevel(provider)
+    } else if (key.tab && key.shift && connected.length) {
+      const choices = ["*", ...connected.map(p => p.name)]
+      changeLevel(choices[(choices.indexOf(provider ?? "*") + 1) % choices.length])
+    } else if (key.tab) {
+      changeLevel(provider === undefined ? "*" : undefined)
+    } else if (key.escape) {
+      if (query && global) changeLevel(provider)
+      else if (provider !== undefined && !global) changeLevel()
       else onCancel()
     } else if (key.upArrow || key.downArrow) {
       if (matches.length) setCursor((index + (key.upArrow ? -1 : 1) + matches.length) % matches.length)
@@ -318,6 +353,7 @@ export function ModelPicker({
       if (selected === undefined) return
       if (selected === CONNECT_ROW) onProviderConnect?.("__connect__")
       else if ("spec" in selected) {
+        if (!selected.available && localState(providerOf(selected.spec))) { onRefresh?.(providerOf(selected.spec)); return }
         if (selected.available) {
           onSelect(selected.spec)
         } else {
@@ -327,65 +363,115 @@ export function ModelPicker({
           // yet use must lead to setup, not silence.
           onProviderConnect?.(selected.spec.slice(0, selected.spec.indexOf("/")))
         }
-      } else if (selected.connected) changeLevel(selected.name)
+      } else if (selected.connected || localState(selected.name)) changeLevel(selected.name)
       else if (selected.connectable) onProviderConnect?.(selected.name)
     } else if (key.backspace || key.delete) {
       setQuery(q => Array.from(q).slice(0, -1).join(""))
       setCursor(0)
-    } else if (input && !key.ctrl && !key.meta) {
+    } else if (input && !key.ctrl && !key.meta && !input.startsWith("\x1b")) {
       setQuery(q => q + input.replace(/\p{Cc}/gu, ""))
       setCursor(0)
     }
   })
 
+  const detail = selected && typeof selected !== "string" && "spec" in selected ? selected : undefined
+  const compact = rows < 22 || width < 54
   return (
-    <Box width="100%" flexDirection="column" {...railProps()} paddingLeft={1}>
-      <Box gap={1}>
-        <Box flexGrow={1} flexBasis={0}>
-          <Text bold wrap="truncate-end">{provider === undefined ? "switch model" : `${provider} · models`}</Text>
-        </Box>
-        <Text dimColor>{`${selected ? index + 1 : 0}/${matches.length} · page ${page + 1}/${pages}`}</Text>
-      </Box>
-      <Box gap={1}>
-        <Text color={theme.accent}>search</Text>
-        <Box flexGrow={1} flexBasis={0}>
-          <Text dimColor={!query} wrap="truncate-start">{query || (provider === undefined ? "provider" : "model or ID")}</Text>
-        </Box>
-      </Box>
-      {!visible.length && <Text dimColor>{provider === undefined ? "no providers" : "no matches"}</Text>}
-      {visible.map(row => {
-        const active = row === selected
-        let label: string
-        let isCurrent = false
-        let enabled = true
-        let meta = ""
-        if (row === CONNECT_ROW) {
-          label = CONNECT_ROW
-        } else if ("spec" in row) {
-          label = displayLabel(row)
-          isCurrent = row.spec === current
-          enabled = row.available
-          meta = row.available ? formatModelMeta(row) : "needs setup"
-          if (meta.length > columns - 25) meta = meta.split(" · ")[0] ?? ""
-        } else {
-          label = row.name
-          isCurrent = row.name === providerOf(current)
-          enabled = row.connected
-          meta = row.connected ? `${row.modelCount} model${row.modelCount === 1 ? "" : "s"}` : "unconnected"
-        }
-        return (
-          <Box key={row === CONNECT_ROW ? row : "spec" in row ? row.spec : row.name} gap={1}>
-            <Text color={theme.accent}>{active ? "▸" : " "}</Text>
-            <Text color={theme.accent}>{isCurrent ? "●" : " "}</Text>
-            <Box flexGrow={1} flexBasis={0}>
-              <Text bold={active} color={active ? theme.accent : enabled ? undefined : theme.muted}
-                wrap="truncate-end">{label.replace(/\s+/g, " ")}</Text>
-            </Box>
-            {meta && <Text dimColor>{meta}</Text>}
+    <Box width="100%" justifyContent="center">
+      <Box width={width} flexDirection="column" borderStyle="round" borderColor={theme.model} paddingX={1}>
+        <Box gap={1}>
+          <Text color={theme.model} bold>◆</Text>
+          <Box flexGrow={1} flexBasis={0}>
+            <Text color={theme.model} bold wrap="truncate-end">{title}</Text>
           </Box>
-        )
-      })}
-      <Text dimColor>{"↑↓ move  ←→ page  enter select  "}{provider === undefined ? "esc back to chat" : "tab providers  esc back"}</Text>
+          {!!source && <Text color={status === "offline" ? theme.warning : theme.success}>{source}</Text>}
+          <Text color={theme.accent}>{selected ? index + 1 : 0}/{matches.length}{pages > 1 ? " · page " + (page + 1) + "/" + pages : ""}</Text>
+        </Box>
+        <Box gap={1} marginBottom={compact ? 0 : 1}>
+          <Text color={theme.accent}>search</Text>
+          <Box flexGrow={1} flexBasis={0}>
+            <Text wrap="truncate-start" color={query ? undefined : theme.muted}>
+              {query || (provider === undefined ? "provider or model ID" : "model or ID")}
+              {query && <Text color={theme.accent}>▏</Text>}
+            </Text>
+          </Box>
+          {onRefresh && !compact && <Text color={theme.muted}>ctrl+r refresh</Text>}
+        </Box>
+        <Box>
+        {rail && <Box flexDirection="column" width={19} marginRight={1} flexShrink={0}>
+          <Text bold color={global ? theme.accent : theme.muted}>{global ? "◆ " : "  "}All models</Text>
+          {connected.slice(0, pageSize - 2).map(row => (
+            <Text key={row.name} color={provider === row.name ? theme.accent : theme.muted} bold={provider === row.name}>
+              {provider === row.name ? "◆ " : "  "}{row.name}  {row.modelCount}
+            </Text>
+          ))}
+          <Text color={theme.muted}>  ─────────────</Text>
+          <Text color={theme.model}>  ⇧ tab  next</Text>
+        </Box>}
+        <Box flexGrow={1} flexBasis={0} flexDirection="column">
+        {!visible.length && status && !query ? (
+          <Text color={theme.warning}>{status === "checking" ? "Looking for local models…" :
+            status === "empty" ? "No models installed. Add one on the server and press ctrl+r." :
+            "Server unavailable. Start it and press ctrl+r. Use /connect to edit the host."}</Text>
+        ) : !visible.length && (
+          <Text color={theme.warning} wrap="truncate-end">
+            {provider === undefined ? "no providers or models" : "no matches"} · ctrl+u clear · tab browse
+          </Text>
+        )}
+        {visible.map(row => {
+          const active = row === selected
+          let label: string
+          let isCurrent = false
+          let meta = ""
+          if (row === CONNECT_ROW) label = CONNECT_ROW
+          else if ("spec" in row) {
+            label = displayLabel(row)
+            isCurrent = row.spec === current
+            meta = row.available ? formatModelMeta(row) : localState(providerOf(row.spec)) ?? "needs setup"
+            if (global || !provider) meta = providerOf(row.spec) + (row.available ? "" : " · " + (localState(providerOf(row.spec)) ?? "setup"))
+            const gguf = /^llamacpp\/(?:[^/]+\/)?([^/]+)-GGUF:([\w.-]+)$/i.exec(row.spec)
+            if (gguf) {
+              label = gguf[1]!
+              meta = [gguf[2], meta].filter(Boolean).join(" · ")
+            }
+            if (meta.length > width - (rail ? 50 : 23)) meta = meta.split(" · ")[0] ?? ""
+          } else {
+            label = row.name
+            isCurrent = row.name === providerOf(current)
+            if (localState(row.name)) meta = localState(row.name) === "live" ? "live · " + row.modelCount + " models" : localState(row.name)!
+            else if (row.connected) meta = row.modelCount + (row.modelCount === 1 ? " model" : " models")
+            else if (row.name === "ollama" || row.name === "llamacpp") meta = "local server"
+            else if (row.name === "codex") meta = "Codex login"
+            else meta = "API key"
+          }
+          return (
+            <Box key={row === CONNECT_ROW ? row : "spec" in row ? row.spec : row.name}
+              backgroundColor={active ? theme.selectedBg : undefined} gap={1} paddingRight={1}>
+              <Text color={active ? theme.selectedFg : theme.accent}>{active ? " ▸" : "  "}{isCurrent ? " ●" : "  "}</Text>
+              <Box flexGrow={1} flexBasis={0}>
+                <Text bold={active} color={active ? theme.selectedFg : undefined} wrap="truncate-end">
+                  {label.replace(/\s+/g, " ")}
+                </Text>
+              </Box>
+              {!!meta && <Text color={active ? theme.selectedFg : theme.muted} wrap="truncate-end">{meta}</Text>}
+            </Box>
+          )
+        })}
+        </Box>
+        </Box>
+        {!compact && (
+          <Box marginTop={1}>
+            <Text color={theme.accent} wrap="truncate-middle">
+              {status === "offline" && detail ? "Start the server and press ctrl+r  ·  " + detail.spec : detail ? [detail.spec, global && formatModelMeta(detail)].filter(Boolean).join(" · ") :
+                query ? "ctrl+u clear search" : "Type a name or ID to filter"}
+            </Text>
+          </Box>
+        )}
+        <Text color={theme.muted} wrap="truncate-end">
+          {width >= 64 && "↑↓ move  "}{pages > 1 && "←→ page  "}{action}{"  "}
+          {provider ? "tab providers" : "tab all models"}{"  "}{global ? "esc close" : provider ? "esc back" : firstRun ? "esc skip" : "esc back"}
+        </Text>
+      </Box>
     </Box>
   )
 }
