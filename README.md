@@ -16,7 +16,18 @@ Explore a codebase in **plan** mode, switch to **build** when you're ready to ed
 
 ## Install
 
-To run the version pictured above, use [Bun](https://bun.sh) 1.2 or newer from the root of this checkout.
+macOS or Linux, one command. The installer checks the download's SHA-256 checksum and puts `haxo` in `~/.local/bin` — make sure that directory is on your `PATH`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Haxford/Haxo-Agent/main/install.sh | bash
+```
+
+Review the [installer](install.sh) before running it, or [download a tarball](https://github.com/Haxford/Haxo-Agent/releases) yourself. Targets cover Linux (x64, arm64, musl) and macOS (x64 — including non-AVX2 `-baseline` builds — and arm64).
+
+<details>
+<summary>Build from source instead</summary>
+
+Use [Bun](https://bun.sh) 1.2 or newer from the root of this checkout.
 
 ```sh
 bun install --frozen-lockfile
@@ -25,11 +36,6 @@ bun run compile
 ```
 
 **Want the `haxo` command everywhere?** Run `bun run build` to compile and link this checkout at `~/.local/bin/haxo`. This replaces any existing file at that path. Make sure `~/.local/bin` is on your `PATH` and run `haxo --help` in a new terminal.
-
-<details>
-<summary>Install a published build on macOS or Linux</summary>
-
-See [releases](https://github.com/Haxford/Haxo-Agent/releases) for available binaries. To install a release from this checkout, review the [installer](install.sh) and run `bash install.sh`. It checks the download's SHA-256 checksum and installs to `~/.local/bin`. A release may differ from the source preview.
 
 </details>
 
