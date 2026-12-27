@@ -3,6 +3,7 @@
 <p align="center"><strong>A terminal coding agent with per-project model selection and resumable sessions.</strong></p>
 
 <p align="center">
+  <a href="https://haxo.haxford.dev">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="#first-run">First run</a> ·
   <a href="docs/providers.md">Providers</a> ·
