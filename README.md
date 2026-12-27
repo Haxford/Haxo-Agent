@@ -19,7 +19,7 @@ Explore a codebase in **plan** mode, switch to **build** when you're ready to ed
 macOS or Linux, one command. The installer checks the download's SHA-256 checksum and puts `haxo` in `~/.local/bin` — make sure that directory is on your `PATH`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Haxford/Haxo-Agent/main/install.sh | bash
+curl -fsSL https://haxford.dev/install.sh | bash
 ```
 
 Review the [installer](install.sh) before running it, or [download a tarball](https://github.com/Haxford/Haxo-Agent/releases) yourself. Targets cover Linux (x64, arm64, musl) and macOS (x64 — including non-AVX2 `-baseline` builds — and arm64).
